@@ -1,11 +1,13 @@
 from pathlib import Path
 
+import polars as pl
 from typer.testing import CliRunner
 
 from eu5gameparser.cli import app
 
 FIXTURE_ROOT = Path(__file__).parent / "fixtures" / "eu5"
 MOD_ROOT = Path(__file__).parent / "fixtures" / "eu5_mod"
+SAVE_FIXTURE = Path(__file__).parent / "fixtures" / "savegames" / "minimal_text_save.eu5"
 
 
 def _load_order_file(tmp_path: Path) -> Path:
@@ -52,6 +54,33 @@ def test_goods_command_writes_table_and_prints_sources(tmp_path: Path) -> None:
     assert "vanilla:" in result.stdout
     assert "Test Mod:" in result.stdout
     assert "modes:" in result.stdout
+
+
+def test_savegame_population_snapshot_writes_one_configurable_parquet(tmp_path: Path) -> None:
+    output = tmp_path / "population.parquet"
+    result = CliRunner().invoke(
+        app,
+        [
+            "savegame",
+            "population-snapshot",
+            "--save",
+            str(SAVE_FIXTURE),
+            "--load-order",
+            str(_load_order_file(tmp_path)),
+            "--output",
+            str(output),
+            "--column",
+            "location_tag",
+            "--column",
+            "population_peasants",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert output.is_file()
+    assert pl.read_parquet(output).columns == ["location_tag", "population_peasants"]
+    assert "locations: 3" in result.stdout
+    assert "columns: 2" in result.stdout
 
 
 def test_buildings_command_writes_related_tables_and_prints_sources(tmp_path: Path) -> None:

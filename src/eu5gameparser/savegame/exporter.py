@@ -1496,7 +1496,21 @@ def _rgo_employed_by_pop(location: CList) -> dict[str, float]:
 
 
 def _unemployed_by_pop(location: CList) -> dict[str, float]:
-    return _pop_stat_by_pop(location, "unemployed")
+    amounts = _pop_stat_by_pop(location, "unemployed")
+    population = _as_block(_first(location, "population"))
+    pop_stats = _as_block(_first(population, "pop_stats")) if population is not None else None
+    peasants = _as_block(_first(pop_stats, "peasants")) if pop_stats is not None else None
+    changes = _as_block(_first(peasants, "changes")) if peasants is not None else None
+    if peasants is not None:
+        amounts["peasants"] = max(
+            0.0,
+            amounts.get("peasants", 0.0)
+            + sum(
+                _to_float(_first(changes, key)) or 0.0
+                for key in ("Assimilation", "LeviesOut")
+            ),
+        )
+    return amounts
 
 
 def _pop_stat_by_pop(location: CList, field: str) -> dict[str, float]:

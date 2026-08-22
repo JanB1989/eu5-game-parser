@@ -35,7 +35,7 @@ locations={
                         unemployed=3
                     }
                     peasants={
-                        unemployed=5
+                        unemployed=0
                     }
                 }
             }

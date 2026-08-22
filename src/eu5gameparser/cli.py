@@ -20,12 +20,14 @@ from eu5gameparser.domain.eu5 import load_eu5_data
 from eu5gameparser.domain.goods import load_goods_data
 from eu5gameparser.load_order import DEFAULT_LOAD_ORDER_PATH, LoadOrderConfig
 from eu5gameparser.savegame import (
+    DEFAULT_POPULATION_SNAPSHOT_PATH,
     DEFAULT_SAVE_GAMES_DIR,
     SavegameDataset,
     benchmark_savegame_progression,
     build_savegame_notebook_dataset,
     ingest_savegame_dataset,
     watch_savegame_dataset,
+    write_population_snapshot,
     write_savegame_explorer_html,
     write_savegame_parquet,
     write_savegame_progression_html,
@@ -208,6 +210,49 @@ def _print_savegame_summary(tables, output: Path, explorer_path: Path) -> None:
         typer.echo(f"playthrough: {metadata.get('playthrough_id')}")
     typer.echo(f"parquet: {output}")
     typer.echo(f"explorer: {explorer_path}")
+
+
+@savegame_app.command("population-snapshot")
+def savegame_population_snapshot(
+    save: Annotated[Path | None, typer.Option(help="Explicit .eu5 save file.")] = None,
+    save_dir: Annotated[
+        Path,
+        typer.Option(help="Directory used when --save is omitted."),
+    ] = DEFAULT_SAVE_GAMES_DIR,
+    output: Annotated[
+        Path,
+        typer.Option(help="Single population snapshot parquet file."),
+    ] = DEFAULT_POPULATION_SNAPSHOT_PATH,
+    load_order: Annotated[
+        Path, typer.Option(help="Load-order TOML file.")
+    ] = DEFAULT_LOAD_ORDER_PATH,
+    profile: Annotated[str, typer.Option(help="Data profile to parse.")] = "merged_default",
+    column: Annotated[
+        list[str] | None,
+        typer.Option("--column", "-c", help="Output column to include; repeat to customize."),
+    ] = None,
+    force_rakaly: Annotated[
+        bool,
+        typer.Option(help="Force Rakaly/pyeu5 decoding instead of native text parsing."),
+    ] = False,
+) -> None:
+    frame = write_population_snapshot(
+        output,
+        save_path=save,
+        save_dir=save_dir,
+        profile=profile,
+        load_order_path=load_order,
+        force_rakaly=force_rakaly,
+        columns=column,
+    )
+    metadata = frame.row(0, named=True) if not frame.is_empty() else {}
+    typer.echo(f"population snapshot: {output}")
+    typer.echo(f"locations: {frame.height}")
+    typer.echo(f"columns: {len(frame.columns)}")
+    if metadata.get("snapshot_date"):
+        typer.echo(f"date: {metadata['snapshot_date']}")
+    if metadata.get("source_save"):
+        typer.echo(f"save: {metadata['source_save']}")
 
 
 @savegame_app.command("ingest")

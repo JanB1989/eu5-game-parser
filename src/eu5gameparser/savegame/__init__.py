@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from eu5gameparser.savegame import notebook_analysis, notebook_workbench
 from eu5gameparser.savegame.dataset import (
     SavegameDataset,
     benchmark_savegame_progression,
@@ -26,8 +27,12 @@ from eu5gameparser.savegame.notebook_dataset import (
     build_savegame_notebook_dataset,
     rank_groups,
 )
-from eu5gameparser.savegame import notebook_analysis
-from eu5gameparser.savegame import notebook_workbench
+from eu5gameparser.savegame.population_snapshot import (
+    DEFAULT_POPULATION_SNAPSHOT_COLUMNS,
+    DEFAULT_POPULATION_SNAPSHOT_PATH,
+    population_snapshot_frame,
+    write_population_snapshot,
+)
 from eu5gameparser.savegame.progression_html import write_savegame_progression_html
 
 __all__ = [
@@ -54,4 +59,8 @@ __all__ = [
     "write_savegame_parquet",
     "write_savegame_explorer_html",
     "write_savegame_progression_html",
+    "DEFAULT_POPULATION_SNAPSHOT_COLUMNS",
+    "DEFAULT_POPULATION_SNAPSHOT_PATH",
+    "population_snapshot_frame",
+    "write_population_snapshot",
 ]
