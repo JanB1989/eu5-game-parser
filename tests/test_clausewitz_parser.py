@@ -36,3 +36,12 @@ def test_parser_handles_comments_nested_lists_repeated_keys_and_comparisons() ->
     assert trigger.entries[0].key == "num_roads"
     assert trigger.entries[0].op == ">"
     assert trigger.entries[0].value == 0
+
+
+def test_parser_treats_control_separator_as_whitespace() -> None:
+    document = parse_text("root = { value_flow = malformed\x1f market_parent = 14577 }")
+
+    root = document.entries[0].value
+    assert isinstance(root, CList)
+    assert root.first("value_flow") == "malformed"
+    assert root.first("market_parent") == 14577

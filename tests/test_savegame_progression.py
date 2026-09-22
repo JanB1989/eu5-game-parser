@@ -5,6 +5,7 @@ import shutil
 import time
 from pathlib import Path
 
+import polars as pl
 from typer.testing import CliRunner
 
 import eu5gameparser.cli as cli_module
@@ -228,26 +229,6 @@ def test_parallel_ingest_writes_manifest_rows_as_workers_finish(
     write_calls: list[list[dict]] = []
     original_write_manifest = dataset_module.SavegameDataset.write_manifest
 
-    class FakeFuture:
-        def __init__(self, row: dict) -> None:
-            self._row = row
-
-        def result(self) -> dict:
-            return self._row
-
-    class FakeExecutor:
-        def __init__(self, max_workers: int) -> None:
-            self.max_workers = max_workers
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, exc_type, exc, traceback) -> None:
-            return None
-
-        def submit(self, _fn, _root, save_path, *_args) -> FakeFuture:
-            return FakeFuture(rows[str(Path(save_path).resolve())])
-
     def recording_write_manifest(self, rows_arg):
         materialized = list(rows_arg)
         write_calls.append(materialized)
@@ -258,8 +239,7 @@ def test_parallel_ingest_writes_manifest_rows_as_workers_finish(
         "scan_for_work",
         lambda *args, **kwargs: ([save_a.resolve(), save_b.resolve()], []),
     )
-    monkeypatch.setattr(dataset_module, "ProcessPoolExecutor", FakeExecutor)
-    monkeypatch.setattr(dataset_module, "as_completed", lambda futures: list(futures))
+    _patch_fake_snapshot_executor(monkeypatch, rows)
     monkeypatch.setattr(dataset_module.SavegameDataset, "write_manifest", recording_write_manifest)
 
     result = ingest_savegame_dataset(tmp_path / "dataset", workers=2)
@@ -268,6 +248,118 @@ def test_parallel_ingest_writes_manifest_rows_as_workers_finish(
     assert len(result.processed) == 2
     assert [call[0]["snapshot_id"] for call in write_calls] == ["snapshot-a", "snapshot-b"]
     assert SavegameDataset(tmp_path / "dataset").read_manifest().height == 2
+
+
+def test_parallel_ingest_batches_work_by_worker_count(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    saves = [
+        tmp_path / f"autosave_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee_{index}.eu5"
+        for index in range(10)
+    ]
+    for save in saves:
+        save.write_text("save", encoding="utf-8")
+    rows = {
+        str(save.resolve()): _manifest_row(f"snapshot-{index}", save)
+        for index, save in enumerate(saves)
+    }
+
+    monkeypatch.setattr(
+        dataset_module,
+        "scan_for_work",
+        lambda *args, **kwargs: ([save.resolve() for save in saves], []),
+    )
+    monkeypatch.setattr(
+        dataset_module,
+        "_current_rss_bytes",
+        lambda *, include_children=False: 640 * 1024 * 1024,
+    )
+    executors = _patch_fake_snapshot_executor(monkeypatch, rows)
+
+    result = ingest_savegame_dataset(tmp_path / "dataset", workers=4)
+
+    assert not result.failures
+    assert len(result.processed) == 10
+    assert [executor.max_workers for executor in executors] == [4, 4, 2]
+    assert [len(executor.submitted) for executor in executors] == [4, 4, 2]
+    output = capsys.readouterr().out
+    assert "batch 1/3: saves=4 processed=4 transient=0 failures=0" in output
+    assert "batch 3/3: saves=2 processed=2 transient=0 failures=0" in output
+    assert "seconds=" in output
+    assert "rss_before=640 MiB" in output
+    assert "rss_peak=640 MiB" in output
+    assert "rss_after=640 MiB" in output
+
+
+def test_worker_count_one_processes_one_save_batches_inline(
+    tmp_path: Path, monkeypatch
+) -> None:
+    saves = [
+        tmp_path / f"autosave_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee_{index}.eu5"
+        for index in range(3)
+    ]
+    for save in saves:
+        save.write_text("save", encoding="utf-8")
+    rows = {
+        str(save.resolve()): _manifest_row(f"snapshot-{index}", save)
+        for index, save in enumerate(saves)
+    }
+
+    monkeypatch.setattr(
+        dataset_module,
+        "scan_for_work",
+        lambda *args, **kwargs: ([save.resolve() for save in saves], []),
+    )
+
+    def fake_write_snapshot(output, save_path, **kwargs):
+        return rows[str(Path(save_path).resolve())]
+
+    monkeypatch.setattr(dataset_module, "write_snapshot_to_dataset", fake_write_snapshot)
+    executors = _patch_fake_snapshot_executor(monkeypatch, rows)
+
+    result = ingest_savegame_dataset(tmp_path / "dataset", workers=1)
+
+    assert not result.failures
+    assert len(result.processed) == 3
+    assert executors == []
+    assert SavegameDataset(tmp_path / "dataset").read_manifest().height == 3
+
+
+def test_parallel_ingest_reports_batch_failures_and_continues(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    saves = [
+        tmp_path / f"autosave_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee_{index}.eu5"
+        for index in range(4)
+    ]
+    for save in saves:
+        save.write_text("save", encoding="utf-8")
+    outcomes = {
+        str(saves[0].resolve()): _manifest_row("snapshot-a", saves[0]),
+        str(saves[1].resolve()): dataset_module.SaveChangedError("busy"),
+        str(saves[2].resolve()): RuntimeError("broken"),
+        str(saves[3].resolve()): _manifest_row("snapshot-d", saves[3]),
+    }
+
+    monkeypatch.setattr(
+        dataset_module,
+        "scan_for_work",
+        lambda *args, **kwargs: ([save.resolve() for save in saves], []),
+    )
+    executors = _patch_fake_snapshot_executor(monkeypatch, outcomes)
+
+    result = ingest_savegame_dataset(tmp_path / "dataset", workers=2)
+
+    assert len(result.processed) == 2
+    assert len(result.transient) == 1
+    assert len(result.failures) == 1
+    assert [len(executor.submitted) for executor in executors] == [2, 2]
+    output = capsys.readouterr().out
+    assert "batch 1/2: saves=2 processed=1 transient=1 failures=0" in output
+    assert "batch 2/2: saves=2 processed=1 transient=0 failures=1" in output
+    assert "total_processed=2" in output
+    assert "total_transient=1" in output
+    assert "total_failures=1" in output
 
 
 def test_ingest_cleans_stale_staging_files(tmp_path: Path) -> None:
@@ -693,6 +785,102 @@ dynasty_manager={ database={ 1={ key=folkunga name=Folkunga home=1 important=yes
     assert tables.dynasties.item(0, "important") is True
 
 
+def test_lightweight_country_table_reads_gold_without_extended(tmp_path: Path) -> None:
+    save = tmp_path / "country_gold.eu5"
+    save.write_text(
+        _save_with_population_section(
+            population_section="""
+population={
+  database={
+    100={ type=peasants size=1.5 culture=1 religion=1 }
+  }
+}
+countries={
+  database={
+    1={
+      definition=SWE
+      country_name="Sweden"
+      population=12
+      currency_data={ gold=33 stability=1 prestige=2 government_power=3 }
+      economy={ expense=4 loan_capacity=5 coin_minting=6 }
+      score={ score_rating={ ADM=7 MIL=8 } }
+    }
+  }
+}
+provinces={ database={ 5={ province_definition=uppland_province } } }
+""",
+        ),
+        encoding="utf-8",
+    )
+
+    tables = load_savegame_tables(
+        save_path=save,
+        profile="vanilla",
+        load_order_path=_load_order_file(tmp_path),
+        include_extended=False,
+    )
+
+    assert tables.countries.height == 1
+    assert tables.countries.item(0, "country_tag") == "SWE"
+    assert tables.countries.item(0, "gold") == 33
+    assert tables.population.is_empty()
+
+
+def test_lightweight_country_table_reads_subject_dependencies(tmp_path: Path) -> None:
+    save = tmp_path / "country_subjects.eu5"
+    save.write_text(
+        _save_with_population_section(
+            population_section="""
+population={ database={ 100={ type=peasants size=1.5 culture=1 religion=1 } } }
+countries={
+  database={
+    1={ definition=SWE country_name="Sweden" }
+    2={ definition=NOR country_name="Norway" }
+    3={ definition=VIN country_name="Vinland" }
+  }
+}
+diplomacy_manager={
+  dependency={
+    first=1
+    second=2
+    named_targets={ {
+      flag="subject_type"
+      target={ type=subject_type object=vassal }
+    } }
+  }
+  dependency={
+    first=1
+    second=3
+    named_targets={ {
+      flag="subject_type"
+      target={ type=subject_type object=colonial_nation }
+    } }
+  }
+}
+provinces={ database={ 5={ province_definition=uppland_province } } }
+""",
+        ),
+        encoding="utf-8",
+    )
+
+    tables = load_savegame_tables(
+        save_path=save,
+        profile="vanilla",
+        load_order_path=_load_order_file(tmp_path),
+        include_extended=False,
+    )
+
+    norway = tables.countries.filter(pl.col("country_tag") == "NOR").row(0, named=True)
+    vinland = tables.countries.filter(pl.col("country_tag") == "VIN").row(0, named=True)
+    assert norway["subject_type"] == "vassal"
+    assert norway["overlord_tag"] == "SWE"
+    assert norway["overlord_name"] == "Sweden"
+    assert norway["is_subject"] is True
+    assert norway["is_colony"] is False
+    assert vinland["subject_type"] == "colonial_nation"
+    assert vinland["is_colony"] is True
+
+
 def test_progression_html_smoke(tmp_path: Path) -> None:
     payload = {
         "schemaVersion": 2,
@@ -783,6 +971,40 @@ def test_savegame_progress_cli_writes_html(tmp_path: Path) -> None:
     assert cli.exit_code == 0, cli.stdout
     assert output.exists()
     assert "snapshots: 1" in cli.stdout
+
+
+def _patch_fake_snapshot_executor(monkeypatch, outcomes: dict[str, object]) -> list[object]:
+    executors: list[object] = []
+
+    class FakeFuture:
+        def __init__(self, outcome: object) -> None:
+            self._outcome = outcome
+
+        def result(self) -> dict:
+            if isinstance(self._outcome, BaseException):
+                raise self._outcome
+            return self._outcome
+
+    class FakeExecutor:
+        def __init__(self, max_workers: int) -> None:
+            self.max_workers = max_workers
+            self.submitted: list[str] = []
+            executors.append(self)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback) -> None:
+            return None
+
+        def submit(self, _fn, _root, save_path, *_args) -> FakeFuture:
+            resolved = str(Path(save_path).resolve())
+            self.submitted.append(resolved)
+            return FakeFuture(outcomes[resolved])
+
+    monkeypatch.setattr(dataset_module, "ProcessPoolExecutor", FakeExecutor)
+    monkeypatch.setattr(dataset_module, "as_completed", lambda futures: list(futures))
+    return executors
 
 
 def _manifest_row(snapshot_id: str, save: Path) -> dict:

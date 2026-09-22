@@ -1007,8 +1007,8 @@ def _standalone_html(payload: dict[str, Any]) -> str:
       totals.food_per_population = totals.population > 0
         ? totals.food / totals.population
         : null;
-      totals.months_of_food = totals.food_consumption < 0
-        ? totals.food / Math.abs(totals.food_consumption)
+      totals.months_of_food = totals.food_consumption > 0
+        ? totals.food / totals.food_consumption
         : null;
       return totals;
     }}

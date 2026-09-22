@@ -56,6 +56,29 @@ def test_goods_command_writes_table_and_prints_sources(tmp_path: Path) -> None:
     assert "modes:" in result.stdout
 
 
+def test_pop_types_command_writes_table_and_prints_sources(tmp_path: Path) -> None:
+    output = tmp_path / "out"
+    result = CliRunner().invoke(
+        app,
+        [
+            "pop-types",
+            "--load-order",
+            str(_load_order_file(tmp_path)),
+            "--output",
+            str(output),
+            "--format",
+            "csv",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert (output / "pop_types.csv").exists()
+    assert "profile: merged_default" in result.stdout
+    assert "pop_types:" in result.stdout
+    assert "vanilla:" in result.stdout
+    assert "Test Mod:" in result.stdout
+
+
 def test_savegame_population_snapshot_writes_one_configurable_parquet(tmp_path: Path) -> None:
     output = tmp_path / "population.parquet"
     result = CliRunner().invoke(
@@ -202,6 +225,7 @@ def test_all_command_writes_everything_and_groups_feedback(tmp_path: Path) -> No
     assert result.exit_code == 0
     for name in (
         "advancements",
+        "pop_types",
         "goods",
         "goods_summary",
         "building_categories",
@@ -214,6 +238,7 @@ def test_all_command_writes_everything_and_groups_feedback(tmp_path: Path) -> No
     ):
         assert (output / f"{name}.csv").exists()
     assert "profile: merged_default" in result.stdout
+    assert "Pop Types" in result.stdout
     assert "Goods" in result.stdout
     assert "Buildings" in result.stdout
     assert "Advancements" in result.stdout

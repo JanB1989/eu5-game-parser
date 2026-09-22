@@ -39,18 +39,51 @@ def empty_extended_tables() -> dict[str, pl.DataFrame]:
 
 
 def extended_tables_from_root(root: dict[str, Any]) -> dict[str, pl.DataFrame]:
-    data = _root_to_python(root)
-    return {
-        "countries": _countries_table(data),
-        "population": _population_table(data),
-        "provinces": _provinces_table(data),
-        "cultures": _cultures_table(data),
-        "religions": _religions_table(data),
-        "estates": _estates_table(data),
-        "loans": _loans_table(data),
-        "characters": _characters_table(data),
-        "dynasties": _dynasties_table(data),
+    countries = _section_to_python(root, "countries")
+    cultures = _section_to_python(root, "culture_manager")
+    religions = _section_to_python(root, "religion_manager")
+
+    tables = {
+        "countries": _countries_table({"countries": countries}),
+        "population": _population_table(
+            {
+                "population": _section_to_python(root, "population"),
+                "culture_manager": cultures,
+                "religion_manager": religions,
+            }
+        ),
+        "provinces": _provinces_table(
+            {"provinces": _section_to_python(root, "provinces"), "countries": countries}
+        ),
+        "cultures": _cultures_table({"culture_manager": cultures}),
+        "religions": _religions_table({"religion_manager": religions}),
+        "estates": _estates_table(
+            {"estate_manager": _section_to_python(root, "estate_manager"), "countries": countries}
+        ),
+        "loans": _loans_table(
+            {"loan_manager": _section_to_python(root, "loan_manager"), "countries": countries}
+        ),
+        "characters": _characters_table(
+            {
+                "character_db": _section_to_python(root, "character_db"),
+                "countries": countries,
+                "culture_manager": cultures,
+                "religion_manager": religions,
+            }
+        ),
+        "dynasties": _dynasties_table(
+            {"dynasty_manager": _section_to_python(root, "dynasty_manager")}
+        ),
     }
+    return tables
+
+
+def _section_to_python(root: dict[str, Any], section: str) -> dict[str, Any]:
+    value = root.get(section)
+    if value is None:
+        return {}
+    converted = _value_to_python(value)
+    return converted if isinstance(converted, dict) else {}
 
 
 def _root_to_python(root: dict[str, Any]) -> dict[str, Any]:

@@ -17,8 +17,8 @@ from pathlib import Path
 from typing import Any
 
 import polars as pl
+import psutil
 
-from eu5gameparser.domain.eu5 import load_eu5_data
 from eu5gameparser.load_order import DEFAULT_LOAD_ORDER_PATH
 from eu5gameparser.savegame.exporter import (
     DEFAULT_SAVE_GAMES_DIR,
@@ -306,57 +306,85 @@ def ingest_savegame_dataset(
             elapsed_seconds=time.perf_counter() - started,
         )
 
-    if workers <= 1 or len(work) <= 1:
-        eu5_data = load_eu5_data(profile=profile, load_order_path=load_order_path)
-        for save_path in work:
-            try:
-                row = write_snapshot_to_dataset(
-                    dataset.root,
-                    save_path,
-                    profile=profile,
-                    load_order_path=load_order_path,
-                    force_rakaly=force_rakaly,
-                    include_extended=include_extended,
-                    eu5_data=eu5_data,
-                )
-                processed.append(row)
-                dataset.write_manifest([row])
-            except TransientSaveError as exc:
-                transient.append(
-                    {"path": str(save_path), "error": str(exc), "type": type(exc).__name__}
-                )
-            except Exception as exc:  # pragma: no cover - surfaced in CLI and benchmark reports
-                failures.append(
-                    {"path": str(save_path), "error": str(exc), "type": type(exc).__name__}
-                )
-    else:
-        with ProcessPoolExecutor(max_workers=workers) as executor:
-            futures = {
-                executor.submit(
-                    _write_snapshot_worker,
-                    str(dataset.root),
-                    str(save_path),
-                    profile,
-                    str(load_order_path),
-                    force_rakaly,
-                    include_extended,
-                ): save_path
-                for save_path in work
-            }
-            for future in as_completed(futures):
-                save_path = futures[future]
-                try:
-                    row = future.result()
-                    processed.append(row)
-                    dataset.write_manifest([row])
-                except TransientSaveError as exc:
-                    transient.append(
-                        {"path": str(save_path), "error": str(exc), "type": type(exc).__name__}
-                    )
-                except Exception as exc:  # pragma: no cover - surfaced in CLI and benchmark reports
-                    failures.append(
-                        {"path": str(save_path), "error": str(exc), "type": type(exc).__name__}
-                    )
+    batch_size = max(1, workers)
+    batches = list(_batches(work, batch_size))
+    for batch_index, batch in enumerate(batches, start=1):
+        batch_started = time.perf_counter()
+        batch_processed_before = len(processed)
+        batch_transient_before = len(transient)
+        batch_failures_before = len(failures)
+        rss_before = _current_rss_bytes(include_children=True)
+        memory = _MemorySampler(include_children=True)
+        memory.start()
+
+        if len(batch) == 1:
+            _process_single_save_inline(
+                dataset,
+                batch[0],
+                profile=profile,
+                load_order_path=load_order_path,
+                force_rakaly=force_rakaly,
+                include_extended=include_extended,
+                processed=processed,
+                transient=transient,
+                failures=failures,
+            )
+        else:
+            max_workers = min(batch_size, len(batch))
+            with ProcessPoolExecutor(max_workers=max_workers) as executor:
+                futures = {
+                    executor.submit(
+                        _write_snapshot_worker,
+                        str(dataset.root),
+                        str(save_path),
+                        profile,
+                        str(load_order_path),
+                        force_rakaly,
+                        include_extended,
+                    ): save_path
+                    for save_path in batch
+                }
+                for future in as_completed(futures):
+                    save_path = futures[future]
+                    try:
+                        row = future.result()
+                        processed.append(row)
+                        dataset.write_manifest([row])
+                    except TransientSaveError as exc:
+                        transient.append(
+                            {
+                                "path": str(save_path),
+                                "error": str(exc),
+                                "type": type(exc).__name__,
+                            }
+                        )
+                    except Exception as exc:  # pragma: no cover - surfaced in reports
+                        failures.append(
+                            {
+                                "path": str(save_path),
+                                "error": str(exc),
+                                "type": type(exc).__name__,
+                            }
+                        )
+
+        rss_peak = memory.stop()
+        rss_after = _current_rss_bytes(include_children=True)
+        _print_ingest_batch_report(
+            batch_index=batch_index,
+            batch_count=len(batches),
+            save_count=len(batch),
+            processed=len(processed) - batch_processed_before,
+            transient=len(transient) - batch_transient_before,
+            failures=len(failures) - batch_failures_before,
+            seconds=time.perf_counter() - batch_started,
+            total_processed=len(processed),
+            skipped=len(skipped),
+            total_transient=len(transient),
+            total_failures=len(failures),
+            rss_before=rss_before,
+            rss_peak=rss_peak,
+            rss_after=rss_after,
+        )
 
     _cleanup_ingest_staging(dataset)
     elapsed = time.perf_counter() - started
@@ -452,6 +480,88 @@ def write_snapshot_to_dataset(
         "parse_seconds": parse_elapsed,
         "row_counts_json": json.dumps(row_counts, sort_keys=True, separators=(",", ":")),
     }
+
+
+def _process_single_save_inline(
+    dataset: SavegameDataset,
+    save_path: Path,
+    *,
+    profile: str,
+    load_order_path: str | Path,
+    force_rakaly: bool,
+    include_extended: bool,
+    processed: list[dict[str, Any]],
+    transient: list[dict[str, Any]],
+    failures: list[dict[str, Any]],
+) -> None:
+    try:
+        row = write_snapshot_to_dataset(
+            dataset.root,
+            save_path,
+            profile=profile,
+            load_order_path=load_order_path,
+            force_rakaly=force_rakaly,
+            include_extended=include_extended,
+        )
+        processed.append(row)
+        dataset.write_manifest([row])
+    except TransientSaveError as exc:
+        transient.append(
+            {"path": str(save_path), "error": str(exc), "type": type(exc).__name__}
+        )
+    except Exception as exc:  # pragma: no cover - surfaced in CLI and benchmark reports
+        failures.append(
+            {"path": str(save_path), "error": str(exc), "type": type(exc).__name__}
+        )
+
+
+def _batches(items: list[Path], size: int) -> Iterable[list[Path]]:
+    batch_size = max(1, size)
+    for start in range(0, len(items), batch_size):
+        yield items[start : start + batch_size]
+
+
+def _print_ingest_batch_report(
+    *,
+    batch_index: int,
+    batch_count: int,
+    save_count: int,
+    processed: int,
+    transient: int,
+    failures: int,
+    seconds: float,
+    total_processed: int,
+    skipped: int,
+    total_transient: int,
+    total_failures: int,
+    rss_before: int,
+    rss_peak: int,
+    rss_after: int,
+) -> None:
+    print(
+        " ".join(
+            [
+                f"batch {batch_index}/{batch_count}:",
+                f"saves={save_count}",
+                f"processed={processed}",
+                f"transient={transient}",
+                f"failures={failures}",
+                f"seconds={seconds:.1f}",
+                f"total_processed={total_processed}",
+                f"skipped={skipped}",
+                f"total_transient={total_transient}",
+                f"total_failures={total_failures}",
+                f"rss_before={_mib(rss_before)} MiB",
+                f"rss_peak={_mib(rss_peak)} MiB",
+                f"rss_after={_mib(rss_after)} MiB",
+            ]
+        ),
+        flush=True,
+    )
+
+
+def _mib(value: int) -> int:
+    return round(value / (1024 * 1024))
 
 
 def _stage_stable_save_copy(
@@ -2136,6 +2246,7 @@ class _MemorySampler:
         self.peak_rss = 0
 
     def start(self) -> None:
+        self.peak_rss = _current_rss_bytes(include_children=self.include_children)
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
 
@@ -2146,18 +2257,19 @@ class _MemorySampler:
         return self.peak_rss
 
     def _run(self) -> None:
-        try:
-            import psutil
-        except ModuleNotFoundError:
-            return
-        process = psutil.Process()
         while not self._stop.is_set():
-            rss = process.memory_info().rss
-            if self.include_children:
-                for child in process.children(recursive=True):
-                    try:
-                        rss += child.memory_info().rss
-                    except psutil.Error:
-                        continue
+            rss = _current_rss_bytes(include_children=self.include_children)
             self.peak_rss = max(self.peak_rss, rss)
             self._stop.wait(self.interval_seconds)
+
+
+def _current_rss_bytes(*, include_children: bool = False) -> int:
+    process = psutil.Process()
+    rss = process.memory_info().rss
+    if include_children:
+        for child in process.children(recursive=True):
+            try:
+                rss += child.memory_info().rss
+            except psutil.Error:
+                continue
+    return rss

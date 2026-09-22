@@ -7,14 +7,14 @@ type Scalar = str | int | float | bool
 type Value = Scalar | CList
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class SourceLocation:
     path: Path | None
     line: int
     column: int
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class CEntry:
     key: str
     op: str
@@ -22,7 +22,7 @@ class CEntry:
     location: SourceLocation
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class CList:
     entries: list[CEntry] = field(default_factory=list)
     items: list[Value] = field(default_factory=list)
@@ -35,7 +35,7 @@ class CList:
         return values[0] if values else default
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class CDocument:
     entries: list[CEntry]
     path: Path | None = None

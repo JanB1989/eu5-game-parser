@@ -16,6 +16,17 @@ from eu5gameparser.scanner import iter_text_files
 DEFAULT_LOAD_ORDER_PATH = Path("eu5_load_order.toml")
 VANILLA_COMMON_RELATIVE = Path("game") / "in_game" / "common"
 MOD_COMMON_RELATIVE = Path("in_game") / "common"
+COMMON_RELATIVES = {
+    "in_game": (VANILLA_COMMON_RELATIVE, MOD_COMMON_RELATIVE),
+    "main_menu": (
+        Path("game") / "main_menu" / "common",
+        Path("main_menu") / "common",
+    ),
+    "loading_screen": (
+        Path("game") / "loading_screen" / "common",
+        Path("loading_screen") / "common",
+    ),
+}
 REPEATABLE_INJECT_KEYS = {"unique_production_methods", "obsolete"}
 
 
@@ -51,15 +62,10 @@ class GameLayer:
         return self.common_dir_for("in_game")
 
     def common_dir_for(self, scope: str = "in_game") -> Path:
-        if scope not in {"in_game", "main_menu"}:
+        if scope not in COMMON_RELATIVES:
             raise ValueError(f"Unsupported common data scope {scope!r}")
-        relative = VANILLA_COMMON_RELATIVE if self.kind == "vanilla" else MOD_COMMON_RELATIVE
-        if scope == "main_menu":
-            relative = (
-                Path("game") / "main_menu" / "common"
-                if self.kind == "vanilla"
-                else Path("main_menu") / "common"
-            )
+        vanilla_relative, mod_relative = COMMON_RELATIVES[scope]
+        relative = vanilla_relative if self.kind == "vanilla" else mod_relative
         return self.root / relative
 
 

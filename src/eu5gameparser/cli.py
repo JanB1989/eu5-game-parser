@@ -18,6 +18,7 @@ from eu5gameparser.domain.availability import (
 from eu5gameparser.domain.buildings import load_building_data
 from eu5gameparser.domain.eu5 import load_eu5_data
 from eu5gameparser.domain.goods import load_goods_data
+from eu5gameparser.domain.pop_types import load_pop_type_data
 from eu5gameparser.load_order import DEFAULT_LOAD_ORDER_PATH, LoadOrderConfig
 from eu5gameparser.savegame import (
     DEFAULT_POPULATION_SNAPSHOT_PATH,
@@ -60,9 +61,11 @@ def inspect_paths(
             typer.echo(f"{layer.id}: {layer.root}")
             for name, path in {
                 "common": layer.common_dir,
+                "loading_screen_common": layer.common_dir_for("loading_screen"),
                 "advances": layer.common_dir / "advances",
                 "building_categories": layer.common_dir / "building_categories",
                 "building_types": layer.common_dir / "building_types",
+                "defines": layer.common_dir_for("loading_screen") / "defines",
                 "goods": layer.common_dir / "goods",
                 "production_methods": layer.common_dir / "production_methods",
             }.items():
@@ -153,6 +156,23 @@ def goods(
     _write_table(data.goods, output / f"goods.{format.value}", format)
     _print_header(profile, output)
     _print_table_summary("goods", data.goods)
+    _print_warnings(data.warnings)
+
+
+@app.command("pop-types")
+def pop_types(
+    load_order: Annotated[
+        Path, typer.Option(help="Load-order TOML file.")
+    ] = DEFAULT_LOAD_ORDER_PATH,
+    profile: Annotated[str, typer.Option(help="Data profile to parse.")] = "merged_default",
+    output: Annotated[Path, typer.Option(help="Output directory.")] = Path("out"),
+    format: Annotated[OutputFormat, typer.Option("--format", "-f")] = OutputFormat.parquet,
+) -> None:
+    data = load_pop_type_data(profile=profile, load_order_path=load_order)
+    output.mkdir(parents=True, exist_ok=True)
+    _write_table(data.pop_types, output / f"pop_types.{format.value}", format)
+    _print_header(profile, output)
+    _print_table_summary("pop_types", data.pop_types)
     _print_warnings(data.warnings)
 
 
@@ -578,8 +598,18 @@ def all_data(
         output,
         format,
         advancements=data.advancements,
+        ages=data.ages,
+        defines=data.defines,
+        pop_types=data.pop_types,
         goods=data.goods,
         goods_summary=data.goods_summary,
+        food_price_scenarios=data.food_price_scenarios,
+        good_output_modifier_scenarios=data.good_output_modifier_scenarios,
+        fixed_good_prices=data.fixed_good_prices,
+        pop_food_costs=data.pop_food_costs,
+        unemployed_peasant_food_balance=data.unemployed_peasant_food_balance,
+        building_worker_food_costs=data.building_worker_food_costs,
+        production_method_food_costs=data.production_method_food_costs,
         building_categories=data.building_data.categories,
         buildings=data.buildings,
         production_methods=data.production_methods,
@@ -594,6 +624,19 @@ def all_data(
     _print_table_summary("goods", data.goods)
     _print_table_summary("goods_summary", data.goods_summary)
     typer.echo("")
+    typer.echo("Pop Types")
+    _print_table_summary("pop_types", data.pop_types)
+    typer.echo("")
+    typer.echo("Food Economics")
+    _print_table_summary("defines", data.defines)
+    _print_table_summary("food_price_scenarios", data.food_price_scenarios)
+    _print_table_summary("good_output_modifier_scenarios", data.good_output_modifier_scenarios)
+    _print_table_summary("fixed_good_prices", data.fixed_good_prices)
+    _print_table_summary("pop_food_costs", data.pop_food_costs)
+    _print_table_summary("unemployed_peasant_food_balance", data.unemployed_peasant_food_balance)
+    _print_table_summary("building_worker_food_costs", data.building_worker_food_costs)
+    _print_table_summary("production_method_food_costs", data.production_method_food_costs)
+    typer.echo("")
     typer.echo("Buildings")
     _print_table_summary("building_categories", data.building_data.categories)
     _print_table_summary("buildings", data.buildings)
@@ -601,6 +644,7 @@ def all_data(
     typer.echo("")
     typer.echo("Advancements")
     _print_table_summary("advancements", data.advancements)
+    _print_table_summary("ages", data.ages)
     typer.echo("")
     typer.echo("Graphs")
     _print_table_summary("goods_flow_nodes", data.goods_flow_nodes)

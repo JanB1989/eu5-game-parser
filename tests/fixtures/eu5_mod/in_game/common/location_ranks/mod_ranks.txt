@@ -1,0 +1,5 @@
+﻿TRY_INJECT:city = {
+	rank_modifier = {
+		free_building_levels = -40
+	}
+}

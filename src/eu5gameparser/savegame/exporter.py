@@ -7,7 +7,7 @@ from typing import Any
 
 import polars as pl
 
-from eu5gameparser.clausewitz.parser import parse_text
+from eu5gameparser.clausewitz.parser import parse_value_text
 from eu5gameparser.clausewitz.syntax import CEntry, CList, Value
 from eu5gameparser.domain.buildings import BuildingData
 from eu5gameparser.domain.eu5 import Eu5Data, load_eu5_data
@@ -19,9 +19,11 @@ from eu5gameparser.savegame.extended import (
 )
 from eu5gameparser.savegame.hierarchy import load_location_hierarchy
 from eu5gameparser.savegame.references import (
+    CountryMetadataValue,
     REFERENCE_TARGET_SECTIONS,
     SaveReferenceMaps,
     extract_reference_maps,
+    merge_country_subject_relationships,
     reference_maps_from_root,
 )
 
@@ -346,10 +348,10 @@ def _matching_brace(text: str, open_index: int) -> int:
 
 
 def _document_value(key: str, value: str, path: Path) -> CList:
-    document = parse_text(f"{key}={value}", path)
-    if not document.entries or not isinstance(document.entries[0].value, CList):
+    parsed = parse_value_text(value, path, source_locations=False)
+    if not isinstance(parsed, CList):
         raise ValueError(f"Section {key!r} in {path} is not a block.")
-    return document.entries[0].value
+    return parsed
 
 
 def _tables_from_root(
@@ -408,7 +410,12 @@ def _tables_from_root(
         market_goods,
         bucket_flows,
     )
-    extended = extended_tables_from_root(root) if include_extended else empty_extended_tables()
+    extended = (
+        extended_tables_from_root(root)
+        if include_extended
+        else _reference_extended_tables(references)
+    )
+    extended["countries"] = _with_country_subject_metadata(extended["countries"], references.countries)
     return SavegameTables(
         save_metadata=pl.DataFrame([metadata], schema=_metadata_schema()),
         markets=markets,
@@ -463,6 +470,11 @@ def _reference_maps_from_root(root: dict[str, Any]) -> SaveReferenceMaps:
     if isinstance(existing, SaveReferenceMaps):
         return existing
     population = _population_metadata_map(root.get("population"))
+    countries = _country_metadata_map(root.get("countries"))
+    merge_country_subject_relationships(
+        countries,
+        _subject_relationships_from_root(root.get("diplomacy_manager")),
+    )
     return reference_maps_from_root(
         population_sizes={
             item_id: data["size"]
@@ -470,7 +482,7 @@ def _reference_maps_from_root(root: dict[str, Any]) -> SaveReferenceMaps:
             if isinstance(data.get("size"), float)
         },
         population=population,
-        countries=_country_metadata_map(root.get("countries")),
+        countries=countries,
         provinces=_province_metadata_map(root.get("provinces")),
     )
 
@@ -500,10 +512,10 @@ def _population_metadata_map(population_root: Any) -> dict[int, dict[str, str | 
     return result
 
 
-def _country_metadata_map(countries_root: Any) -> dict[int, dict[str, str | None]]:
+def _country_metadata_map(countries_root: Any) -> dict[int, dict[str, CountryMetadataValue]]:
     root = _as_block(countries_root)
     database = _as_block(_first(root, "database"))
-    result: dict[int, dict[str, str | None]] = {}
+    result: dict[int, dict[str, CountryMetadataValue]] = {}
     if database is None:
         return result
     for entry in database.entries:
@@ -522,8 +534,180 @@ def _country_metadata_map(countries_root: Any) -> dict[int, dict[str, str | None
             or _scalar_string(_first(data, "name"))
             or tag
         )
-        result[country_id] = {"tag": tag, "name": name}
+        result[country_id] = {
+            "tag": tag,
+            "name": name,
+            "country_type": _scalar_string(_first(data, "country_type")),
+            "rank": _scalar_string(_first(data, "level")),
+            "capital": _to_int(_first(data, "capital")),
+            "primary_culture": _to_int(_first(data, "primary_culture")),
+            "primary_religion": _to_int(_first(data, "primary_religion"))
+            or _to_int(_first(data, "religion")),
+            "population": _to_float(_first(data, "population")),
+            **_country_currency_fields(data),
+            **_country_economy_fields(data),
+            **_country_score_fields(data),
+            "owned_locations_count": _list_count(_first(data, "owned_locations")),
+            "controlled_locations_count": _list_count(_first(data, "controlled_locations")),
+            "core_locations_count": _list_count(_first(data, "core_locations")),
+        }
     return result
+
+
+def _subject_relationships_from_root(diplomacy_root: Any) -> dict[int, dict[str, int | str | None]]:
+    root = _as_block(diplomacy_root)
+    if root is None:
+        return {}
+    rows: dict[int, dict[str, int | str | None]] = {}
+    for dependency in root.values("dependency"):
+        block = _as_block(dependency)
+        if block is None:
+            continue
+        overlord_id = _to_int(_first(block, "first"))
+        subject_id = _to_int(_first(block, "second"))
+        subject_type = _dependency_subject_type(block)
+        if overlord_id is not None and subject_id is not None and subject_type:
+            rows[subject_id] = {
+                "overlord_country_id": overlord_id,
+                "subject_type": subject_type,
+            }
+    return rows
+
+
+def _dependency_subject_type(block: CList) -> str | None:
+    named_targets = _as_block(_first(block, "named_targets"))
+    if named_targets is None:
+        return None
+    for item in named_targets.items:
+        target_block = _as_block(item)
+        if target_block is None:
+            continue
+        if _scalar_string(_first(target_block, "flag")) != "subject_type":
+            continue
+        target = _as_block(_first(target_block, "target"))
+        if target is None:
+            continue
+        return _scalar_string(_first(target, "object"))
+    return None
+
+
+def _country_currency_fields(country: CList) -> dict[str, float | None]:
+    currency = _as_block(_first(country, "currency_data"))
+    return {
+        "gold": _to_float(_first(currency, "gold")),
+        "stability": _to_float(_first(currency, "stability")),
+        "prestige": _to_float(_first(currency, "prestige")),
+        "government_power": _to_float(_first(currency, "government_power")),
+        "purity": _to_float(_first(currency, "purity")),
+        "righteousness": _to_float(_first(currency, "righteousness")),
+    }
+
+
+def _country_economy_fields(country: CList) -> dict[str, float | None]:
+    economy = _as_block(_first(country, "economy"))
+    return {
+        "expense": _to_float(_first(economy, "expense")),
+        "loan_capacity": _to_float(_first(economy, "loan_capacity")),
+        "coin_minting": _to_float(_first(economy, "coin_minting")),
+    }
+
+
+def _country_score_fields(country: CList) -> dict[str, float | None]:
+    score = _as_block(_first(country, "score"))
+    rating = _as_block(_first(score, "score_rating"))
+    return {
+        "score_ADM": _to_float(_first(rating, "ADM")),
+        "score_MIL": _to_float(_first(rating, "MIL")),
+    }
+
+
+def _list_count(value: Any) -> int:
+    block = _as_block(value)
+    if block is None:
+        parsed = _to_int(value)
+        return parsed or 0
+    return len(_list_scalars(block))
+
+
+def _reference_extended_tables(references: SaveReferenceMaps) -> dict[str, pl.DataFrame]:
+    tables = empty_extended_tables()
+    tables["countries"] = _reference_countries_table(references.countries)
+    return tables
+
+
+def _reference_countries_table(
+    countries: dict[int, dict[str, CountryMetadataValue]],
+) -> pl.DataFrame:
+    rows = [
+        {
+            "country_id": country_id,
+            "country_tag": data.get("tag") or "",
+            "country_name": data.get("name") or data.get("tag") or "",
+            "country_type": data.get("country_type") or "",
+            "rank": data.get("rank") or "",
+            "capital": data.get("capital"),
+            "primary_culture": data.get("primary_culture"),
+            "primary_religion": data.get("primary_religion"),
+            "population": data.get("population"),
+            "gold": data.get("gold"),
+            "stability": data.get("stability"),
+            "prestige": data.get("prestige"),
+            "government_power": data.get("government_power"),
+            "purity": data.get("purity"),
+            "righteousness": data.get("righteousness"),
+            "expense": data.get("expense"),
+            "loan_capacity": data.get("loan_capacity"),
+            "coin_minting": data.get("coin_minting"),
+            "score_ADM": data.get("score_ADM"),
+            "score_MIL": data.get("score_MIL"),
+            "owned_locations_count": data.get("owned_locations_count"),
+            "controlled_locations_count": data.get("controlled_locations_count"),
+            "core_locations_count": data.get("core_locations_count"),
+            "overlord_country_id": data.get("overlord_country_id"),
+            "overlord_tag": data.get("overlord_tag") or "",
+            "overlord_name": data.get("overlord_name") or "",
+            "subject_type": data.get("subject_type") or "",
+            "is_subject": bool(data.get("is_subject")),
+            "is_colony": bool(data.get("is_colony")),
+        }
+        for country_id, data in sorted(countries.items())
+    ]
+    if not rows:
+        return pl.DataFrame()
+    return pl.DataFrame(rows, infer_schema_length=None)
+
+
+def _with_country_subject_metadata(
+    countries_table: pl.DataFrame,
+    countries: dict[int, dict[str, CountryMetadataValue]],
+) -> pl.DataFrame:
+    if countries_table.is_empty() or "country_id" not in countries_table.columns:
+        return countries_table
+    rows = [
+        {
+            "country_id": country_id,
+            "overlord_country_id": data.get("overlord_country_id"),
+            "overlord_tag": data.get("overlord_tag") or "",
+            "overlord_name": data.get("overlord_name") or "",
+            "subject_type": data.get("subject_type") or "",
+            "is_subject": bool(data.get("is_subject")),
+            "is_colony": bool(data.get("is_colony")),
+        }
+        for country_id, data in sorted(countries.items())
+    ]
+    if not rows:
+        return countries_table
+    columns = {
+        "overlord_country_id",
+        "overlord_tag",
+        "overlord_name",
+        "subject_type",
+        "is_subject",
+        "is_colony",
+    }
+    drop_columns = [column for column in columns if column in countries_table.columns]
+    stripped = countries_table.drop(*drop_columns) if drop_columns else countries_table
+    return stripped.join(pl.DataFrame(rows, infer_schema_length=None), on="country_id", how="left")
 
 
 def _province_metadata_map(provinces_root: Any) -> dict[int, str | None]:
@@ -602,7 +786,7 @@ def _locations_table(
     *,
     population_sizes: dict[int, float] | None = None,
     population: dict[int, dict[str, str | float | None]] | None = None,
-    countries: dict[int, dict[str, str | None]] | None = None,
+    countries: dict[int, dict[str, str | float | int | None]] | None = None,
     provinces: dict[int, str | None] | None = None,
     location_hierarchy: dict[str, dict[str, str | None]] | None = None,
 ) -> pl.DataFrame:
@@ -768,8 +952,10 @@ def _market_food_table(markets: pl.DataFrame) -> pl.DataFrame:
         for market in markets.to_dicts():
             food = market.get("food")
             food_max = market.get("food_max")
-            food_supply = market.get("food_supply")
-            food_consumption = market.get("food_consumption")
+            raw_food_supply = market.get("food_supply")
+            raw_food_consumption = market.get("food_consumption")
+            food_supply = _food_supply_amount(raw_food_supply, raw_food_consumption)
+            food_consumption = _food_consumption_amount(raw_food_consumption)
             population = market.get("population")
             rows.append(
                 {
@@ -808,13 +994,35 @@ def _ratio_percent(numerator: float | None, denominator: float | None) -> float 
 def _food_balance(supply: float | None, consumption: float | None) -> float | None:
     if supply is None or consumption is None:
         return None
-    return float(supply) + float(consumption)
+    return float(supply) - float(consumption)
+
+
+def _food_supply_amount(
+    raw_supply: float | None, raw_consumption: float | None
+) -> float | None:
+    # Text saves store food_supply as a signed net/not-traded value when
+    # consumption is written as a negative stockpile flow.
+    if raw_supply is None:
+        return None
+    supply = float(raw_supply)
+    if raw_consumption is None:
+        return max(supply, 0.0)
+    consumption = float(raw_consumption)
+    if consumption < 0:
+        supply -= consumption
+    return max(supply, 0.0)
+
+
+def _food_consumption_amount(consumption: float | None) -> float | None:
+    if consumption is None:
+        return None
+    return abs(float(consumption))
 
 
 def _months_of_food(food: float | None, consumption: float | None) -> float | None:
-    if food is None or consumption is None or consumption >= 0:
+    if food is None or consumption is None or consumption <= 0:
         return None
-    return float(food) / abs(float(consumption))
+    return float(food) / float(consumption)
 
 
 def _building_tables(

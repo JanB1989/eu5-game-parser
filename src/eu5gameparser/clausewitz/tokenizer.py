@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Token:
     kind: str
     value: str
@@ -21,7 +22,10 @@ SYMBOLS = {"{": "LBRACE", "}": "RBRACE"}
 
 
 def tokenize(text: str, path: Path | None = None) -> list[Token]:
-    tokens: list[Token] = []
+    return list(iter_tokens(text, path))
+
+
+def iter_tokens(text: str, path: Path | None = None) -> Iterator[Token]:
     i = 0
     line = 1
     column = 1
@@ -29,15 +33,13 @@ def tokenize(text: str, path: Path | None = None) -> list[Token]:
     while i < len(text):
         char = text[i]
 
-        if char in " \t\r":
+        if char.isspace():
             i += 1
-            column += 1
-            continue
-
-        if char == "\n":
-            i += 1
-            line += 1
-            column = 1
+            if char == "\n":
+                line += 1
+                column = 1
+            else:
+                column += 1
             continue
 
         if char == "#":
@@ -47,14 +49,14 @@ def tokenize(text: str, path: Path | None = None) -> list[Token]:
             continue
 
         if char in SYMBOLS:
-            tokens.append(Token(SYMBOLS[char], char, line, column))
+            yield Token(SYMBOLS[char], char, line, column)
             i += 1
             column += 1
             continue
 
         op = next((candidate for candidate in OPERATORS if text.startswith(candidate, i)), None)
         if op is not None:
-            tokens.append(Token("OP", op, line, column))
+            yield Token("OP", op, line, column)
             i += len(op)
             column += len(op)
             continue
@@ -75,7 +77,7 @@ def tokenize(text: str, path: Path | None = None) -> list[Token]:
                 if char == '"':
                     i += 1
                     column += 1
-                    tokens.append(Token("ATOM", "".join(value), start_line, start_column))
+                    yield Token("ATOM", "".join(value), start_line, start_column)
                     break
                 if char == "\n":
                     line += 1
@@ -102,7 +104,6 @@ def tokenize(text: str, path: Path | None = None) -> list[Token]:
         if start == i:
             source = f" in {path}" if path else ""
             raise TokenizerError(f"Unexpected character {char!r} at {line}:{column}{source}")
-        tokens.append(Token("ATOM", text[start:i], line, start_column))
+        yield Token("ATOM", text[start:i], line, start_column)
 
-    tokens.append(Token("EOF", "", line, column))
-    return tokens
+    yield Token("EOF", "", line, column)

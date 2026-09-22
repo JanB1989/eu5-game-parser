@@ -1,20 +1,31 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
 from pathlib import Path
 
 from eu5gameparser.clausewitz.syntax import CDocument, CEntry, CList, Scalar, SourceLocation, Value
-from eu5gameparser.clausewitz.tokenizer import Token, tokenize
+from eu5gameparser.clausewitz.tokenizer import Token, iter_tokens
 
 
 class ParserError(ValueError):
     pass
 
 
+_EMPTY_LOCATION = SourceLocation(None, 0, 0)
+
+
 class _Parser:
-    def __init__(self, tokens: list[Token], path: Path | None) -> None:
+    def __init__(
+        self,
+        tokens: Iterator[Token],
+        path: Path | None,
+        *,
+        source_locations: bool = True,
+    ) -> None:
         self.tokens = tokens
         self.path = path
-        self.position = 0
+        self.token = next(self.tokens)
+        self.source_locations = source_locations
 
     def parse_document(self) -> CDocument:
         entries: list[CEntry] = []
@@ -30,7 +41,7 @@ class _Parser:
             key=key.value,
             op=op.value,
             value=value,
-            location=SourceLocation(self.path, key.line, key.column),
+            location=self._location(key),
         )
 
     def _parse_value(self) -> Value:
@@ -57,7 +68,7 @@ class _Parser:
                         key=atom.value,
                         op=op.value,
                         value=self._parse_value(),
-                        location=SourceLocation(self.path, atom.line, atom.column),
+                        location=self._location(atom),
                     )
                 )
             else:
@@ -66,19 +77,24 @@ class _Parser:
         return CList(entries=entries, items=items)
 
     def _at(self, kind: str) -> bool:
-        return self.tokens[self.position].kind == kind
+        return self.token.kind == kind
 
     def _expect(self, kind: str) -> Token:
-        token = self.tokens[self.position]
+        token = self.token
         if token.kind != kind:
             raise self._error(f"Expected {kind}, got {token.kind}")
-        self.position += 1
+        self.token = next(self.tokens)
         return token
 
     def _error(self, message: str) -> ParserError:
-        token = self.tokens[self.position]
+        token = self.token
         source = f" in {self.path}" if self.path else ""
         return ParserError(f"{message} at {token.line}:{token.column}{source}")
+
+    def _location(self, token: Token) -> SourceLocation:
+        if not self.source_locations:
+            return _EMPTY_LOCATION
+        return SourceLocation(self.path, token.line, token.column)
 
 
 def parse_scalar(value: str) -> Scalar:
@@ -97,7 +113,25 @@ def parse_scalar(value: str) -> Scalar:
 
 def parse_text(text: str, path: str | Path | None = None) -> CDocument:
     parsed_path = Path(path) if path is not None else None
-    return _Parser(tokenize(text, parsed_path), parsed_path).parse_document()
+    return _Parser(iter_tokens(text, parsed_path), parsed_path).parse_document()
+
+
+def parse_value_text(
+    text: str,
+    path: str | Path | None = None,
+    *,
+    source_locations: bool = True,
+) -> Value:
+    parsed_path = Path(path) if path is not None else None
+    parser = _Parser(
+        iter_tokens(text, parsed_path),
+        parsed_path,
+        source_locations=source_locations,
+    )
+    value = parser._parse_value()
+    if not parser._at("EOF"):
+        raise parser._error("Expected EOF after value")
+    return value
 
 
 def parse_file(path: str | Path, encoding: str = "utf-8-sig") -> CDocument:

@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -15,6 +15,8 @@ from eu5gameparser.domain.buildings import load_building_data
 from eu5gameparser.savegame import notebook_analysis as ana
 from eu5gameparser.savegame.notebook_labels import NotebookLabelResolver
 from eu5gameparser.savegame.notebook_dataset import SavegameNotebookDataset
+
+NOTEBOOK_WIDE_FIGSIZE = (11, 4.5)
 
 
 @dataclass(frozen=True)
@@ -792,25 +794,22 @@ def slot_line_plots(
     slot: str | Sequence[str] = "slot_label",
     hue: str = "production_method_label",
     title: str = "",
-) -> list[Any]:
+) -> None:
     x = _time_axis(frame)
     slot_columns = _column_list(slot)
     required = {x, y, hue, *slot_columns}
     if frame.is_empty() or not required.issubset(frame.columns):
         print("No rows")
-        return []
+        return
     slot_partitions = frame.sort(
         _slot_sort_columns(frame, slot_columns, x, hue)
     ).partition_by(slot_columns, as_dict=True)
-    figures: list[Any] = []
     for slot_key, part in slot_partitions.items():
         fig, ax = plt.subplots(figsize=(11, 4.5))
         for key, series in part.sort(x).partition_by(hue, as_dict=True).items():
             ax.plot(series[x].to_list(), series[y].to_list(), marker="o", linewidth=1.6, label=_label(key))
         ax.legend(bbox_to_anchor=(1.02, 1), loc="upper left", fontsize=8)
         _finish_line_axis(ax, x, f"{title} - {_label(slot_key)}" if title else _label(slot_key), x, y)
-        figures.append(fig)
-    return figures
 
 
 def slot_barh_plots(
@@ -1006,5 +1005,5 @@ def _display_figure(fig: Any) -> None:
     except ImportError:
         plt.show()
         return
-    display(fig)
+    display(fig, include=["image/png"])
     plt.close(fig)

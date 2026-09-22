@@ -1,0 +1,8 @@
+TRY_INJECT:nobles = {
+    pop_food_consumption = 30
+}
+
+TRY_INJECT:laborers = {
+    pop_food_consumption = 1.75
+    upper = yes
+}

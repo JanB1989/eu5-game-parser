@@ -23,6 +23,7 @@ from eu5gameparser.savegame.notebook_labels import (
 NOTEBOOK_SCHEMA_VERSION = 1
 FACT_TABLES = (
     "locations",
+    "countries",
     "population",
     "market_goods",
     "market_food",
@@ -82,6 +83,8 @@ TABLE_COLUMNS: dict[str, tuple[str, ...]] = {
         "total_population",
         "pops",
         "population_capacity",
+        "rgo_employed",
+        "unemployed_total",
         "peasants",
         "burghers",
         "clergy",
@@ -101,6 +104,30 @@ TABLE_COLUMNS: dict[str, tuple[str, ...]] = {
         "dependents",
         "literacy",
         "wealth",
+    ),
+    "countries": (
+        *COMMON_COLUMNS,
+        "country_id",
+        "country_tag",
+        "country_name",
+        "country_type",
+        "rank",
+        "capital",
+        "population",
+        "gold",
+        "stability",
+        "prestige",
+        "expense",
+        "loan_capacity",
+        "owned_locations_count",
+        "controlled_locations_count",
+        "core_locations_count",
+        "overlord_country_id",
+        "overlord_tag",
+        "overlord_name",
+        "subject_type",
+        "is_subject",
+        "is_colony",
     ),
     "market_goods": (
         *COMMON_COLUMNS,
@@ -214,7 +241,7 @@ TABLE_COLUMNS: dict[str, tuple[str, ...]] = {
     ),
 }
 TABLE_PREFIXES: dict[str, tuple[str, ...]] = {
-    "locations": ("pop_", "population_", "pops_"),
+    "locations": ("pop_", "population_", "pops_", "employed_", "unemployed_"),
     "market_goods": ("demanded_", "supplied_", "taken_", "produced_"),
 }
 DIMENSION_SPECS = {

@@ -136,6 +136,54 @@ def test_raw_notebook_dataset_reads_manifest_tables_and_dimensions(tmp_path: Pat
     assert goods.item(0, "net") == 2.0
 
 
+def test_notebook_builder_preserves_country_subject_facts(tmp_path: Path) -> None:
+    source = tmp_path / "dataset"
+    _write_manifest(source, [_manifest_row("aaa", "s1", mtime_ns=10)])
+    _write_table(
+        source,
+        "countries",
+        "aaa",
+        "s1",
+        [
+            {
+                **_snapshot("aaa", "s1"),
+                "country_id": 1,
+                "country_tag": "ENG",
+                "country_name": "England",
+                "subject_type": "",
+                "overlord_tag": "",
+                "overlord_name": "",
+                "is_subject": False,
+                "is_colony": False,
+            },
+            {
+                **_snapshot("aaa", "s1"),
+                "country_id": 2,
+                "country_tag": "SCO",
+                "country_name": "Scotland",
+                "subject_type": "vassal",
+                "overlord_tag": "ENG",
+                "overlord_name": "England",
+                "is_subject": True,
+                "is_colony": False,
+            },
+        ],
+    )
+
+    result = build_savegame_notebook_dataset(source, tmp_path / "notebooks" / "data")
+
+    dataset = SavegameNotebookDataset(result.output)
+    countries = dataset.scan_fact("countries", playthrough_id="aaa").collect()
+    scotland = countries.filter(pl.col("subject_type") == "vassal").row(0, named=True)
+    assert result.facts["countries"] == 2
+    assert "country_code" in countries.columns
+    assert "country_tag" not in countries.columns
+    assert scotland["overlord_tag"] == "ENG"
+    assert scotland["overlord_name"] == "England"
+    assert scotland["is_subject"] is True
+    assert scotland["is_colony"] is False
+
+
 def test_notebook_builder_writes_readable_labels_from_load_order(tmp_path: Path) -> None:
     source = tmp_path / "dataset"
     _write_manifest(source, [_manifest_row("aaa", "s1", mtime_ns=10)])

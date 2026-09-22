@@ -1,0 +1,7 @@
+﻿capital = {
+	free_building_levels = 5
+}
+
+province_capital = {
+	free_building_levels = 2
+}

@@ -90,6 +90,7 @@ class Building:
     price_kind: str
     pop_type: str | None
     employment_size: float | None
+    employment_size_key: str | None
     max_levels: str | int | float | bool | None
     obsolete_buildings: list[str]
     possible_production_methods: list[str]
@@ -447,6 +448,7 @@ def _building_from_entry(
     price_info = prices.get(price) if price else None
     price_gold = None if price_info is None else price_info.gold
     price_source = None if price_info is None else price_info.source
+    employment_size_value = _last(block, "employment_size")
     return Building(
         name=entry.key,
         category=_scalar_string(_last(block, "category")),
@@ -459,7 +461,10 @@ def _building_from_entry(
         effective_price_source=price_source,
         price_kind="explicit" if price else "unresolved",
         pop_type=_scalar_string(_last(block, "pop_type")),
-        employment_size=_scalar_float(_last(block, "employment_size")),
+        employment_size=_scalar_float(employment_size_value),
+        employment_size_key=_scalar_string(employment_size_value)
+        if _scalar_float(employment_size_value) is None
+        else None,
         max_levels=_scalar(_last(block, "max_levels")),
         obsolete_buildings=_scalar_values(block, "obsolete"),
         possible_production_methods=_scalar_list(_last(block, "possible_production_methods")),
@@ -579,6 +584,7 @@ def _building_row(building: Building) -> dict[str, Any]:
         "price_kind": building.price_kind,
         "pop_type": building.pop_type,
         "employment_size": building.employment_size,
+        "employment_size_key": building.employment_size_key,
         "max_levels": None if building.max_levels is None else str(building.max_levels),
         "obsolete_buildings": building.obsolete_buildings,
         "possible_production_methods": building.possible_production_methods,
@@ -716,6 +722,7 @@ def _building_schema() -> dict[str, Any]:
         "price_kind": pl.String,
         "pop_type": pl.String,
         "employment_size": pl.Float64,
+        "employment_size_key": pl.String,
         "max_levels": pl.String,
         "obsolete_buildings": pl.List(pl.String),
         "possible_production_methods": pl.List(pl.String),

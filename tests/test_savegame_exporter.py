@@ -1,6 +1,7 @@
 import json
 import os
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import polars as pl
@@ -14,13 +15,51 @@ from eu5gameparser.savegame import (
     is_text_save,
     latest_save_path,
     load_savegame_tables,
+    population_snapshot_frame,
     write_savegame_explorer_html,
     write_savegame_parquet,
 )
-from eu5gameparser.savegame.exporter import _population_flow_table
+from eu5gameparser.savegame.exporter import (
+    _dict_to_block,
+    _market_food_table,
+    _markets_schema,
+    _population_flow_table,
+    _unemployed_by_pop,
+)
 
 FIXTURE_ROOT = Path(__file__).parent / "fixtures" / "eu5"
 SAVE_FIXTURE = Path(__file__).parent / "fixtures" / "savegames" / "minimal_text_save.eu5"
+
+
+def test_market_food_table_normalizes_signed_save_food_flows() -> None:
+    markets = pl.DataFrame(
+        [
+            {
+                "market_id": 1,
+                "center_location_id": 1,
+                "market_center_slug": "stockholm",
+                "food": 100.0,
+                "food_max": 120.0,
+                "price": 0.5,
+                "food_consumption": -10.0,
+                "food_supply": -2.0,
+                "food_not_traded": -2.0,
+                "missing": 2.0,
+                "population": 42.0,
+                "capacity": 5.0,
+                "average_migration_attraction": None,
+            }
+        ],
+        schema=_markets_schema(),
+    )
+
+    food = _market_food_table(markets).row(0, named=True)
+
+    assert food["food_supply"] == 8.0
+    assert food["food_consumption"] == 10.0
+    assert food["food_balance"] == -2.0
+    assert food["food_not_traded"] == -2.0
+    assert food["months_of_food"] == pytest.approx(10.0)
 
 
 def test_latest_save_path_returns_newest_file(tmp_path: Path) -> None:
@@ -74,9 +113,9 @@ def test_load_savegame_tables_from_text_fixture(tmp_path: Path) -> None:
     assert food["food_fill_percent"] == pytest.approx(100.0 / 120.0 * 100.0)
     assert food["food_price"] == 0.5
     assert food["food_supply"] == 8.0
-    assert food["food_consumption"] == -10.0
+    assert food["food_consumption"] == 10.0
     assert food["food_balance"] == -2.0
-    assert food["food_not_traded"] == 1.0
+    assert food["food_not_traded"] == -2.0
     assert food["missing"] == 2.0
     assert food["population"] == 42.0
     assert food["capacity"] == 5.0
@@ -128,6 +167,103 @@ def test_load_savegame_tables_from_text_fixture(tmp_path: Path) -> None:
     ):
         assert column in tables.market_goods.columns
         assert masonry[column] is None
+
+
+def test_population_snapshot_reconciles_pop_types_and_peasant_employment(
+    tmp_path: Path,
+) -> None:
+    tables = load_savegame_tables(save_path=SAVE_FIXTURE, eu5_data=_fixture_eu5_data(tmp_path))
+    locations = pl.DataFrame(
+        [
+            {
+                "location_id": 2,
+                "slug": "norrtalje",
+                "total_population": 10.0,
+                "population_nobles": 0.0,
+                "population_clergy": 0.0,
+                "population_burghers": 0.0,
+                "population_laborers": 0.0,
+                "population_soldiers": 0.0,
+                "population_peasants": 10.0,
+                "population_slaves": 0.0,
+                "population_tribesmen": 0.0,
+                "employed_peasants": 999.0,
+                "unemployed_peasants": 5.0,
+            }
+        ]
+    )
+    tables = replace(tables, locations=locations)
+
+    snapshot = population_snapshot_frame(tables)
+
+    assert snapshot.height == tables.locations.height
+    assert snapshot["location_tag"].n_unique() == snapshot.height
+    assert snapshot.item(0, "employed_peasants") == 5.0
+    assert snapshot.item(0, "unemployed_peasants") == 5.0
+    assert "reported_unemployed_peasants" not in snapshot.columns
+    assert "rgo_employed_peasants" not in snapshot.columns
+    assert snapshot.select(
+        (
+            pl.col("employed_peasants")
+            + pl.col("unemployed_peasants")
+            - pl.col("population_peasants")
+        )
+        .abs()
+        .max()
+    ).item() == pytest.approx(0.0)
+    population_columns = [
+        column
+        for column in snapshot.columns
+        if column.startswith("population_")
+    ]
+    assert snapshot.select(
+        (pl.sum_horizontal(population_columns) - pl.col("total_population"))
+        .abs()
+        .max()
+    ).item() == pytest.approx(0.0)
+    assert snapshot["snapshot_date"].unique().to_list() == ["1337.1.1"]
+
+
+def test_unemployed_peasants_include_post_cache_assimilation_and_levies() -> None:
+    location = _dict_to_block(
+        {
+            "population": {
+                "pop_stats": {
+                    "peasants": {
+                        "unemployed": 12.0,
+                        "changes": {
+                            "Starvation": -1.0,
+                            "Assimilation": -4.0,
+                            "LeviesOut": -3.0,
+                        },
+                    },
+                    "laborers": {
+                        "unemployed": 7.0,
+                        "changes": {"Assimilation": 4.0},
+                    },
+                }
+            }
+        }
+    )
+
+    unemployed = _unemployed_by_pop(location)
+
+    assert unemployed["peasants"] == 5.0
+    assert unemployed["laborers"] == 7.0
+
+    exhausted = _dict_to_block(
+        {
+            "population": {
+                "pop_stats": {
+                    "peasants": {
+                        "unemployed": 2.0,
+                        "changes": {"Assimilation": -4.0},
+                    }
+                }
+            }
+        }
+    )
+    assert _unemployed_by_pop(exhausted)["peasants"] == 0.0
 
 
 def test_production_method_flows_reconcile_to_save_buckets(tmp_path: Path) -> None:
