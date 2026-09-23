@@ -4,7 +4,9 @@ import json
 import os
 import re
 import tomllib
+import warnings
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -84,7 +86,7 @@ class LoadOrderConfig:
     @classmethod
     def load(cls, path: str | Path = DEFAULT_LOAD_ORDER_PATH) -> LoadOrderConfig:
         config_path = _resolve_load_order_path(Path(path))
-        data = tomllib.loads(config_path.read_text(encoding="utf-8"))
+        data = read_load_order(config_path)
         base_dir = config_path.resolve().parent
         vanilla_root = _config_path(
             base_dir,
@@ -163,6 +165,48 @@ def load_profile(
     load_order_path: str | Path = DEFAULT_LOAD_ORDER_PATH,
 ) -> DataProfile:
     return LoadOrderConfig.load(load_order_path).profile(profile)
+
+
+def read_load_order(path: str | Path = DEFAULT_LOAD_ORDER_PATH) -> dict[str, Any]:
+    """The load-order TOML with its machine-local override applied.
+
+    A git-ignored sibling ``<stem>.local.toml`` may replace ``[paths]`` entries, typically ``vanilla_root``
+    pointing at a copy of the game on a fast local disk. When that file also has a ``[vanilla_mirror]``
+    section (``steam_manifest`` and the ``buildid`` the copy was made from) and the installed game's build
+    has changed since, the copy is ignored with a warning, so stale game data is never read silently.
+    """
+    config_path = _resolve_load_order_path(Path(path))
+    data = tomllib.loads(config_path.read_text(encoding="utf-8"))
+    local_path = local_load_order_path(config_path)
+    if local_path.is_file():
+        local = tomllib.loads(local_path.read_text(encoding="utf-8"))
+        paths = dict(local.get("paths") or {})
+        mirror = local.get("vanilla_mirror")
+        if "vanilla_root" in paths and isinstance(mirror, dict):
+            installed = _steam_build_id(str(mirror.get("steam_manifest") or ""))
+            if installed != str(mirror.get("buildid")):
+                warnings.warn(
+                    f"{local_path}: the local game copy is from build {mirror.get('buildid')}, the installed game "
+                    f"is build {installed}; reading the game install instead. Refresh the copy.",
+                    stacklevel=2,
+                )
+                paths.pop("vanilla_root")
+        data["paths"] = {**(data.get("paths") or {}), **paths}
+    return data
+
+
+def local_load_order_path(config_path: Path) -> Path:
+    return config_path.with_name(f"{config_path.stem}.local.toml")
+
+
+@lru_cache(maxsize=8)
+def _steam_build_id(manifest: str) -> str | None:
+    try:
+        text = _host_path(Path(manifest)).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    match = re.search(r'"buildid"\s+"(\d+)"', text)
+    return match.group(1) if match else None
 
 
 def _resolve_load_order_path(path: Path) -> Path:

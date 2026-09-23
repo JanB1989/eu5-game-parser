@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -112,8 +114,15 @@ def parse_scalar(value: str) -> Scalar:
 
 
 def parse_text(text: str, path: str | Path | None = None) -> CDocument:
+    """Parse ``text``. Results are memoised per (text, path): the same file is parsed many times per
+    build or test session, and parsed documents are never modified in place."""
     parsed_path = Path(path) if path is not None else None
-    return _Parser(iter_tokens(text, parsed_path), parsed_path).parse_document()
+    key = (text, str(parsed_path) if parsed_path is not None else None)
+    document = _TEXT_CACHE.get(key)
+    if document is None:
+        document = _Parser(iter_tokens(text, parsed_path), parsed_path).parse_document()
+        _remember(key, document, len(text))
+    return document
 
 
 def parse_value_text(
@@ -135,5 +144,39 @@ def parse_value_text(
 
 
 def parse_file(path: str | Path, encoding: str = "utf-8-sig") -> CDocument:
+    """Parse a file. A file whose stat is unchanged since it was cached, and whose modification time was
+    already older than ``_RACY_NS`` when it was cached, is not re-read (the game install sits on a slow
+    Windows mount under WSL). Anything else is re-read and resolved through the content cache."""
     parsed_path = Path(path)
-    return parse_text(parsed_path.read_text(encoding=encoding), parsed_path)
+    stat = os.stat(parsed_path)
+    signature = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
+    key = (str(parsed_path), encoding)
+    cached = _FILE_CACHE.get(key)
+    if cached is not None and cached[0] == signature:
+        return cached[1]
+    document = parse_text(parsed_path.read_text(encoding=encoding), parsed_path)
+    if stat.st_mtime_ns < time.time_ns() - _RACY_NS:
+        _FILE_CACHE[key] = (signature, document)
+    else:
+        _FILE_CACHE.pop(key, None)
+    return document
+
+
+def clear_parse_cache() -> None:
+    _TEXT_CACHE.clear()
+    _FILE_CACHE.clear()
+    _CACHE_SIZE[0] = 0
+
+
+_RACY_NS = 2_000_000_000
+_CACHE_LIMIT_CHARS = 1_000_000_000
+_TEXT_CACHE: dict[tuple[str, str | None], CDocument] = {}
+_FILE_CACHE: dict[tuple[str, str], tuple[tuple[int, int, int], CDocument]] = {}
+_CACHE_SIZE = [0]
+
+
+def _remember(key: tuple[str, str | None], document: CDocument, size: int) -> None:
+    if _CACHE_SIZE[0] + size > _CACHE_LIMIT_CHARS:
+        clear_parse_cache()
+    _TEXT_CACHE[key] = document
+    _CACHE_SIZE[0] += size

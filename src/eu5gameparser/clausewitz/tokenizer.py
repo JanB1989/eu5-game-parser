@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,90 +21,62 @@ class TokenizerError(ValueError):
 OPERATORS = ("<=", ">=", "!=", "=", "<", ">")
 SYMBOLS = {"{": "LBRACE", "}": "RBRACE"}
 
+# One compiled scanner instead of a per-character loop. ``\s`` matches exactly the characters
+# ``str.isspace`` accepts; a backslash inside a string escapes the next character.
+_SCANNER = re.compile(
+    r"""
+    (?P<space>\s+)
+    |(?P<comment>\#[^\n]*)
+    |(?P<symbol>[{}])
+    |(?P<op><=|>=|!=|=|<|>)
+    |"(?P<string>(?:[^"\\]|\\.)*)"
+    |(?P<atom>[^\s{}#<>=!"]+)
+    """,
+    re.VERBOSE | re.DOTALL,
+)
+_ESCAPE = re.compile(r"\\(.)", re.DOTALL)
+
 
 def tokenize(text: str, path: Path | None = None) -> list[Token]:
     return list(iter_tokens(text, path))
 
 
 def iter_tokens(text: str, path: Path | None = None) -> Iterator[Token]:
-    i = 0
     line = 1
-    column = 1
+    line_start = 0  # index of the first character of the current line
+    pos = 0
+    end = len(text)
+    match_at = _SCANNER.match
 
-    while i < len(text):
-        char = text[i]
-
-        if char.isspace():
-            i += 1
-            if char == "\n":
-                line += 1
-                column = 1
-            else:
-                column += 1
-            continue
-
-        if char == "#":
-            while i < len(text) and text[i] != "\n":
-                i += 1
-                column += 1
-            continue
-
-        if char in SYMBOLS:
-            yield Token(SYMBOLS[char], char, line, column)
-            i += 1
-            column += 1
-            continue
-
-        op = next((candidate for candidate in OPERATORS if text.startswith(candidate, i)), None)
-        if op is not None:
-            yield Token("OP", op, line, column)
-            i += len(op)
-            column += len(op)
-            continue
-
-        if char == '"':
-            start_line = line
-            start_column = column
-            i += 1
-            column += 1
-            value: list[str] = []
-            while i < len(text):
-                char = text[i]
-                if char == "\\" and i + 1 < len(text):
-                    value.append(text[i + 1])
-                    i += 2
-                    column += 2
-                    continue
-                if char == '"':
-                    i += 1
-                    column += 1
-                    yield Token("ATOM", "".join(value), start_line, start_column)
-                    break
-                if char == "\n":
-                    line += 1
-                    column = 1
-                    value.append(char)
-                    i += 1
-                    continue
-                value.append(char)
-                i += 1
-                column += 1
-            else:
-                source = f" in {path}" if path else ""
-                raise TokenizerError(f"Unterminated string at {start_line}:{start_column}{source}")
-            continue
-
-        start = i
-        start_column = column
-        while i < len(text):
-            char = text[i]
-            if char.isspace() or char in '{}#<>=!"':
-                break
-            i += 1
-            column += 1
-        if start == i:
+    while pos < end:
+        match = match_at(text, pos)
+        if match is None:
+            column = pos - line_start + 1
             source = f" in {path}" if path else ""
-            raise TokenizerError(f"Unexpected character {char!r} at {line}:{column}{source}")
-        yield Token("ATOM", text[start:i], line, start_column)
+            if text[pos] == '"':
+                raise TokenizerError(f"Unterminated string at {line}:{column}{source}")
+            raise TokenizerError(f"Unexpected character {text[pos]!r} at {line}:{column}{source}")
+        kind = match.lastgroup
+        next_pos = match.end()
+        if kind == "atom":
+            yield Token("ATOM", match.group(kind), line, pos - line_start + 1)
+        elif kind == "symbol":
+            yield Token(SYMBOLS[text[pos]], text[pos], line, pos - line_start + 1)
+        elif kind == "op":
+            yield Token("OP", match.group(kind), line, pos - line_start + 1)
+        elif kind == "string":
+            value = match.group(kind)
+            yield Token(
+                "ATOM",
+                _ESCAPE.sub(r"\1", value) if "\\" in value else value,
+                line,
+                pos - line_start + 1,
+            )
+        if kind == "space" or kind == "string":
+            newlines = text.count("\n", pos, next_pos)
+            if newlines:
+                line += newlines
+                line_start = text.rfind("\n", pos, next_pos) + 1
+        pos = next_pos
 
-    yield Token("EOF", "", line, column)
+    yield Token("EOF", "", line, end - line_start + 1)

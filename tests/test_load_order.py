@@ -178,3 +178,47 @@ def test_mod_only_profile_ignores_missing_try_modes(tmp_path: Path) -> None:
     assert {"created_by_inject", "created_by_replace"}.issubset(
         set(data.buildings["name"].to_list())
     )
+
+
+def _steam_manifest(tmp_path: Path, build_id: str) -> Path:
+    manifest = tmp_path / "appmanifest_1.acf"
+    manifest.write_text(f"\"AppState\"\n{{\n\t\"buildid\"\t\t\"{build_id}\"\n}}\n", encoding="utf-8")
+    load_order_module._steam_build_id.cache_clear()
+    return manifest
+
+
+def _local_override(tmp_path: Path, copy: Path, manifest: Path, build_id: str) -> None:
+    (tmp_path / "load_order.local.toml").write_text(
+        f"""
+[paths]
+vanilla_root = "{copy.as_posix()}"
+
+[vanilla_mirror]
+steam_manifest = "{manifest.as_posix()}"
+buildid = "{build_id}"
+""".strip(),
+        encoding="utf-8",
+    )
+
+
+def test_local_override_points_vanilla_root_at_a_current_copy(tmp_path: Path) -> None:
+    path = _load_order_file(tmp_path)
+    copy = tmp_path / "copy"
+    _local_override(tmp_path, copy, _steam_manifest(tmp_path, "7"), "7")
+
+    config = LoadOrderConfig.load(path)
+
+    assert config.vanilla_root == copy
+    assert config.mods["test_mod"].root == MOD_ROOT
+
+
+def test_local_override_is_ignored_once_the_installed_build_changed(tmp_path: Path) -> None:
+    import pytest
+
+    path = _load_order_file(tmp_path)
+    _local_override(tmp_path, tmp_path / "copy", _steam_manifest(tmp_path, "8"), "7")
+
+    with pytest.warns(UserWarning, match="build 7"):
+        config = LoadOrderConfig.load(path)
+
+    assert config.vanilla_root == FIXTURE_ROOT
