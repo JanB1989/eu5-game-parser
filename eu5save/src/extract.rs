@@ -1,0 +1,612 @@
+//! Raw base tables from one text save, mirroring `savegame.exporter` field by field.
+//!
+//! Output tables (joined with game data and finished by the Python assembler):
+//! metadata, location_slugs, countries_raw, subjects_raw, provinces_raw, locations_raw, markets_raw,
+//! market_goods_raw, buildings_raw.
+
+use std::collections::{BTreeSet, HashMap};
+
+use anyhow::{bail, Context, Result};
+
+use crate::pyscalar::{or_zero, py_int, py_sum};
+use crate::references::{self, Patterns, Pop};
+use crate::sections::{extract_top_level_sections, SectionValue};
+use crate::table::{Column, Table};
+use crate::tape::{NodeId, Tape};
+
+pub const TARGET_SECTIONS: [&str; 4] = ["metadata", "market_manager", "locations", "building_manager"];
+pub const REFERENCE_SECTIONS: [&str; 4] = ["population", "countries", "provinces", "diplomacy_manager"];
+pub const POP_TYPES: [&str; 8] = ["nobles", "clergy", "burghers", "laborers", "soldiers", "peasants", "slaves", "tribesmen"];
+
+const RESERVED_BUILDING_KEYS: &[&[u8]] = &[
+    b"type", b"building", b"location", b"level", b"max_level", b"employed", b"employment",
+    b"employment_requirement", b"employment_requirement_status", b"name", b"owner", b"open", b"subsidized",
+    b"upkeep", b"last_months_profit", b"building_id", b"id",
+];
+
+pub struct Extracted {
+    pub tables: Vec<(&'static str, Table)>,
+    pub date: Option<String>,
+    pub playthrough_id: Option<String>,
+    pub timings: Vec<(&'static str, f64)>,
+}
+
+/// The save body: UTF-8 BOM stripped, then everything after the first newline (the SAV header line).
+pub fn body(bytes: &[u8]) -> Result<&[u8]> {
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    match memchr::memchr(b'\n', bytes) {
+        Some(at) => Ok(&bytes[at + 1..]),
+        None => bail!("text save has no SAV header terminator"),
+    }
+}
+
+/// An ordered dict with Python semantics: assignment keeps the first position, the last value wins.
+#[derive(Default)]
+struct OrderedAmounts {
+    keys: Vec<String>,
+    values: Vec<f64>,
+}
+
+impl OrderedAmounts {
+    fn set(&mut self, key: &str, value: f64) {
+        match self.keys.iter().position(|k| k == key) {
+            Some(at) => self.values[at] = value,
+            None => {
+                self.keys.push(key.to_string());
+                self.values.push(value);
+            }
+        }
+    }
+
+    fn get(&self, key: &str) -> f64 {
+        self.keys.iter().position(|k| k == key).map(|at| self.values[at]).unwrap_or(0.0)
+    }
+
+    /// Python `sum(values)`.
+    fn sum(&self) -> f64 {
+        py_sum(self.values.iter().copied())
+    }
+}
+
+/// `_pop_stat_by_pop(location, field)`.
+fn pop_stat_by_pop(tape: &Tape, location: NodeId, field: &[u8]) -> OrderedAmounts {
+    let mut amounts = OrderedAmounts::default();
+    let population = tape.first_block(Some(location), b"population");
+    let Some(pop_stats) = tape.first_block(population, b"pop_stats") else {
+        return amounts;
+    };
+    for entry in tape.entries(pop_stats) {
+        if tape.is_block(entry.value) {
+            let value = or_zero(tape.to_float(Some(entry.value), field));
+            amounts.set(&tape.text(entry.key), value);
+        }
+    }
+    amounts
+}
+
+/// `_unemployed_by_pop(location)`.
+fn unemployed_by_pop(tape: &Tape, location: NodeId) -> OrderedAmounts {
+    let mut amounts = pop_stat_by_pop(tape, location, b"unemployed");
+    let population = tape.first_block(Some(location), b"population");
+    let pop_stats = tape.first_block(population, b"pop_stats");
+    let peasants = tape.first_block(pop_stats, b"peasants");
+    if peasants.is_some() {
+        let changes = tape.first_block(peasants, b"changes");
+        let changed = py_sum([&b"Assimilation"[..], b"LeviesOut"].iter().map(|key| or_zero(tape.to_float(changes, key))));
+        let candidate = amounts.get("peasants") + changed;
+        // Python max(0.0, x): x only when strictly greater (NaN -> 0.0)
+        let value = if candidate > 0.0 { candidate } else { 0.0 };
+        amounts.set("peasants", value);
+    }
+    amounts
+}
+
+fn pops_block(tape: &Tape, location: NodeId) -> Option<NodeId> {
+    let population = tape.first_block(Some(location), b"population");
+    tape.first_block(population, b"pops")
+}
+
+/// `_location_population(location, population_sizes)`.
+fn location_population(tape: &Tape, location: NodeId, pops: &HashMap<i64, Pop>, any_sized: bool) -> Option<f64> {
+    if let Some(direct) = tape.first(location, b"population").and_then(|v| tape.scalar(v)) {
+        if let Some(value) = direct.to_float() {
+            return Some(value);
+        }
+    }
+    let pops_block = pops_block(tape, location)?;
+    let values: Vec<_> = tape.list_scalars(pops_block).collect();
+    if values.is_empty() || !any_sized {
+        return None;
+    }
+    let mut total = 0.0f64;
+    let mut found = false;
+    for value in values {
+        if let Some(pop_id) = value.to_int() {
+            if let Some(size) = pops.get(&pop_id).and_then(|p| p.size) {
+                total += size;
+                found = true;
+            }
+        }
+    }
+    found.then_some(total)
+}
+
+/// `_location_population_by_type(location, population)` -> population_<type>..., population_unknown.
+fn location_population_by_type(tape: &Tape, location: NodeId, pops: &HashMap<i64, Pop>) -> [f64; 9] {
+    let mut amounts = [0.0f64; 9];
+    if let Some(direct) = tape.first(location, b"population").and_then(|v| tape.scalar(v)) {
+        if let Some(value) = direct.to_float() {
+            amounts[8] = value;
+            return amounts;
+        }
+    }
+    let Some(pops_block) = pops_block(tape, location) else {
+        return amounts;
+    };
+    if pops.is_empty() {
+        return amounts;
+    }
+    for value in tape.list_scalars(pops_block) {
+        let pop_id = match value.to_int() {
+            Some(id) if id != 0 => id,
+            _ => -1, // `pop_id or -1`
+        };
+        let Some(pop) = pops.get(&pop_id) else { continue };
+        let Some(size) = pop.size else { continue };
+        let column = pop
+            .pop_type
+            .as_deref()
+            .and_then(|t| POP_TYPES.iter().position(|p| *p == t))
+            .unwrap_or(8);
+        amounts[column] += size;
+    }
+    amounts
+}
+
+fn key_int(tape: &Tape, entry_key: crate::tape::Span) -> Option<i64> {
+    py_int(&tape.text(entry_key))
+}
+
+fn int_or_minus_one(value: Option<i64>) -> i64 {
+    match value {
+        Some(v) if v != 0 => v,
+        _ => -1,
+    }
+}
+
+struct LocationsOut {
+    table: Table,
+    market_by_location: HashMap<i64, i64>,
+}
+
+fn locations_table(
+    tape: &Tape,
+    slugs: &HashMap<i64, String>,
+    pops: &HashMap<i64, Pop>,
+) -> LocationsOut {
+    let root = Some(tape.root);
+    let locations = tape.first_block(root, b"locations");
+    let any_sized = pops.values().any(|p| p.size.is_some());
+    let mut id = Vec::new();
+    let mut slug = Vec::new();
+    let mut owner = Vec::new();
+    let mut controller = Vec::new();
+    let mut market = Vec::new();
+    let mut second_market = Vec::new();
+    let mut province = Vec::new();
+    let mut development = Vec::new();
+    let mut control = Vec::new();
+    let mut tax = Vec::new();
+    let mut possible_tax = Vec::new();
+    let mut total_population = Vec::new();
+    let mut rank = Vec::new();
+    let mut raw_material = Vec::new();
+    let mut max_workers = Vec::new();
+    let mut rgo_employed = Vec::new();
+    let mut unemployed_total = Vec::new();
+    let mut population: Vec<Vec<Option<f64>>> = vec![Vec::new(); 9];
+    let mut employed: Vec<Vec<Option<f64>>> = vec![Vec::new(); 8];
+    let mut unemployed: Vec<Vec<Option<f64>>> = vec![Vec::new(); 8];
+    let mut market_by_location = HashMap::new();
+    if let Some(locations) = locations {
+        for entry in tape.entries(locations) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let Some(location_id) = key_int(tape, entry.key) else { continue };
+            let data = Some(entry.value);
+            let rgo = pop_stat_by_pop(tape, entry.value, b"employed_in_rgo");
+            let jobless = unemployed_by_pop(tape, entry.value);
+            let by_type = location_population_by_type(tape, entry.value, pops);
+            let market_id = tape.to_int(data, b"market");
+            if let Some(m) = market_id {
+                market_by_location.insert(location_id, m);
+            }
+            id.push(Some(location_id));
+            slug.push(slugs.get(&location_id).cloned());
+            owner.push(tape.to_int(data, b"owner"));
+            controller.push(tape.to_int(data, b"controller"));
+            market.push(market_id);
+            second_market.push(tape.to_int(data, b"second_best_market"));
+            province.push(tape.to_int(data, b"province"));
+            development.push(tape.to_float(data, b"development"));
+            control.push(tape.to_float(data, b"control"));
+            tax.push(tape.to_float(data, b"tax"));
+            possible_tax.push(tape.to_float(data, b"possible_tax"));
+            total_population.push(location_population(tape, entry.value, pops, any_sized));
+            rank.push(tape.scalar_string(data, b"rank"));
+            raw_material.push(tape.scalar_string(data, b"raw_material"));
+            max_workers.push(tape.to_float(data, b"max_raw_material_workers"));
+            rgo_employed.push(Some(rgo.sum()));
+            unemployed_total.push(Some(jobless.sum()));
+            for (column, value) in population.iter_mut().zip(by_type) {
+                column.push(Some(value));
+            }
+            for (index, pop_type) in POP_TYPES.iter().enumerate() {
+                employed[index].push(Some(rgo.get(pop_type)));
+                unemployed[index].push(Some(jobless.get(pop_type)));
+            }
+        }
+    }
+    let mut table = Table::new();
+    table.push("location_id", Column::Int(id));
+    table.push("slug", Column::Str(slug));
+    table.push("owner", Column::Int(owner));
+    table.push("controller", Column::Int(controller));
+    table.push("market_id", Column::Int(market));
+    table.push("second_best_market_id", Column::Int(second_market));
+    table.push("province", Column::Int(province));
+    table.push("development", Column::Float(development));
+    table.push("control", Column::Float(control));
+    table.push("tax", Column::Float(tax));
+    table.push("possible_tax", Column::Float(possible_tax));
+    table.push("total_population", Column::Float(total_population));
+    table.push("rank", Column::Str(rank));
+    table.push("raw_material", Column::Str(raw_material));
+    table.push("max_raw_material_workers", Column::Float(max_workers));
+    table.push("rgo_employed", Column::Float(rgo_employed));
+    table.push("unemployed_total", Column::Float(unemployed_total));
+    let mut population = population.into_iter();
+    for pop_type in POP_TYPES {
+        table.push(&format!("population_{pop_type}"), Column::Float(population.next().unwrap()));
+    }
+    table.push("population_unknown", Column::Float(population.next().unwrap()));
+    for (index, pop_type) in POP_TYPES.iter().enumerate() {
+        table.push(&format!("employed_{pop_type}"), Column::Float(std::mem::take(&mut employed[index])));
+    }
+    for (index, pop_type) in POP_TYPES.iter().enumerate() {
+        table.push(&format!("unemployed_{pop_type}"), Column::Float(std::mem::take(&mut unemployed[index])));
+    }
+    LocationsOut { table, market_by_location }
+}
+
+fn markets_tables(tape: &Tape, slugs: &HashMap<i64, String>) -> (Table, Table) {
+    let database = tape.first_block(Some(tape.root), b"database");
+    let float_fields: [(&str, &[u8]); 10] = [
+        ("food", b"food"),
+        ("food_max", b"max"),
+        ("price", b"price"),
+        ("food_consumption", b"food_consumption"),
+        ("food_supply", b"food_supply"),
+        ("food_not_traded", b"food_not_traded"),
+        ("missing", b"missing"),
+        ("population", b"population"),
+        ("capacity", b"capacity"),
+        ("average_migration_attraction", b"average_migration_attraction"),
+    ];
+    let good_fields: [&str; 11] = [
+        "price", "supply", "demand", "stockpile", "total_taken", "possible", "impact", "priority",
+        "allowed_export_amount", "last_month", "locations_with_this_as_raw_material",
+    ];
+    let mut market_id = Vec::new();
+    let mut center = Vec::new();
+    let mut center_slug = Vec::new();
+    let mut market_floats: Vec<Vec<Option<f64>>> = vec![Vec::new(); float_fields.len()];
+    let mut g_market = Vec::new();
+    let mut g_slug = Vec::new();
+    let mut g_good = Vec::new();
+    let mut g_fields: Vec<Vec<Option<f64>>> = vec![Vec::new(); good_fields.len()];
+    let mut g_net = Vec::new();
+    let mut buckets: HashMap<String, Vec<Option<f64>>> = HashMap::new();
+    let mut good_rows = 0usize;
+    if let Some(database) = database {
+        for entry in tape.entries(database) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let Some(id) = key_int(tape, entry.key) else { continue };
+            let market = Some(entry.value);
+            let center_id = tape.to_int(market, b"center");
+            let slug = slugs.get(&int_or_minus_one(center_id)).cloned();
+            market_id.push(Some(id));
+            center.push(center_id);
+            center_slug.push(slug.clone());
+            for (column, (_, key)) in market_floats.iter_mut().zip(float_fields.iter()) {
+                column.push(tape.to_float(market, key));
+            }
+            let Some(goods) = tape.first_block(market, b"goods") else { continue };
+            for good in tape.entries(goods) {
+                if !tape.is_block(good.value) {
+                    continue;
+                }
+                let data = Some(good.value);
+                g_market.push(Some(id));
+                g_slug.push(slug.clone());
+                g_good.push(Some(tape.text(good.key).into_owned()));
+                let mut values = Vec::with_capacity(good_fields.len());
+                for (column, key) in g_fields.iter_mut().zip(good_fields.iter()) {
+                    let value = tape.to_float(data, key.as_bytes());
+                    values.push(value);
+                    column.push(value);
+                }
+                let (supply, demand) = (values[1], values[2]);
+                g_net.push(match (supply, demand) {
+                    (Some(s), Some(d)) => Some(s - d),
+                    _ => None,
+                });
+                for prefix in ["supplied", "demanded", "taken"] {
+                    let Some(bucket) = tape.first_block(data, prefix.as_bytes()) else { continue };
+                    for category in tape.entries(bucket) {
+                        let column = format!("{prefix}_{}", tape.text(category.key));
+                        let value = tape.scalar(category.value).and_then(|s| s.to_float());
+                        let cells = buckets.entry(column).or_insert_with(|| vec![None; good_rows]);
+                        if cells.len() == good_rows + 1 {
+                            cells[good_rows] = value; // duplicate key in one row: last wins
+                        } else {
+                            cells.push(value);
+                        }
+                    }
+                }
+                good_rows += 1;
+                for cells in buckets.values_mut() {
+                    if cells.len() < good_rows {
+                        cells.push(None);
+                    }
+                }
+            }
+        }
+    }
+    let mut markets = Table::new();
+    markets.push("market_id", Column::Int(market_id));
+    markets.push("center_location_id", Column::Int(center));
+    markets.push("market_center_slug", Column::Str(center_slug));
+    for ((name, _), column) in float_fields.iter().zip(market_floats) {
+        markets.push(name, Column::Float(column));
+    }
+    let mut goods = Table::new();
+    goods.push("market_id", Column::Int(g_market));
+    goods.push("market_center_slug", Column::Str(g_slug));
+    goods.push("good_id", Column::Str(g_good));
+    let mut g_fields = g_fields.into_iter();
+    let price = g_fields.next().unwrap();
+    let supply = g_fields.next().unwrap();
+    let demand = g_fields.next().unwrap();
+    goods.push("price", Column::Float(price));
+    goods.push("supply", Column::Float(supply));
+    goods.push("demand", Column::Float(demand));
+    goods.push("net", Column::Float(g_net));
+    for (name, column) in good_fields[3..].iter().zip(g_fields) {
+        goods.push(name, Column::Float(column));
+    }
+    let names: BTreeSet<String> = buckets.keys().cloned().collect();
+    for name in names {
+        let cells = buckets.remove(&name).unwrap();
+        goods.push(&name, Column::Float(cells));
+    }
+    (markets, goods)
+}
+
+fn buildings_table(tape: &Tape, slugs: &HashMap<i64, String>, market_by_location: &HashMap<i64, i64>) -> Table {
+    let database = tape.first_block(Some(tape.root), b"database");
+    let mut id = Vec::new();
+    let mut building_type = Vec::new();
+    let mut location = Vec::new();
+    let mut location_slug = Vec::new();
+    let mut market = Vec::new();
+    let mut owner = Vec::new();
+    let mut level = Vec::new();
+    let mut max_level = Vec::new();
+    let mut employed = Vec::new();
+    let mut employment = Vec::new();
+    let mut open = Vec::new();
+    let mut subsidized = Vec::new();
+    let mut upkeep = Vec::new();
+    let mut profit = Vec::new();
+    let mut candidates = Vec::new();
+    if let Some(database) = database {
+        for entry in tape.entries(database) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let Some(building_id) = key_int(tape, entry.key) else { continue };
+            let data = Some(entry.value);
+            let location_id = tape.to_int(data, b"location");
+            // `_scalar_string(type) or _scalar_string(building)`: the second operand as-is
+            let kind = match tape.scalar_string(data, b"type") {
+                Some(s) if !s.is_empty() => Some(s),
+                _ => tape.scalar_string(data, b"building"),
+            };
+            let key = int_or_minus_one(location_id);
+            id.push(Some(building_id));
+            building_type.push(kind);
+            location.push(location_id);
+            location_slug.push(slugs.get(&key).cloned());
+            market.push(market_by_location.get(&key).copied());
+            owner.push(tape.to_int(data, b"owner"));
+            level.push(Some(or_zero(tape.to_float(data, b"level"))));
+            max_level.push(tape.to_float(data, b"max_level"));
+            employed.push(tape.to_float(data, b"employed"));
+            employment.push(tape.to_float(data, b"employment"));
+            open.push(tape.to_bool(data, b"open"));
+            subsidized.push(tape.to_bool(data, b"subsidized"));
+            upkeep.push(tape.to_float(data, b"upkeep"));
+            profit.push(tape.to_float(data, b"last_months_profit"));
+            candidates.push(
+                tape.entries(entry.value)
+                    .iter()
+                    .filter(|e| !RESERVED_BUILDING_KEYS.iter().any(|k| tape.key_is(e.key, k)))
+                    .map(|e| tape.text(e.key).into_owned())
+                    .collect(),
+            );
+        }
+    }
+    let mut table = Table::new();
+    table.push("building_id", Column::Int(id));
+    table.push("building_type", Column::Str(building_type));
+    table.push("location_id", Column::Int(location));
+    table.push("location_slug", Column::Str(location_slug));
+    table.push("market_id", Column::Int(market));
+    table.push("owner", Column::Int(owner));
+    table.push("level", Column::Float(level));
+    table.push("max_level", Column::Float(max_level));
+    table.push("employed", Column::Float(employed));
+    table.push("employment", Column::Float(employment));
+    table.push("open", Column::Bool(open));
+    table.push("subsidized", Column::Bool(subsidized));
+    table.push("upkeep", Column::Float(upkeep));
+    table.push("last_months_profit", Column::Float(profit));
+    table.push("method_candidates", Column::StrList(candidates));
+    table
+}
+
+fn section_block<'a>(sections: &HashMap<String, SectionValue>, key: &str) -> Result<(usize, usize)> {
+    match sections.get(key) {
+        Some(SectionValue::Block { start, end }) => Ok((*start, *end)),
+        Some(SectionValue::Atom(_)) => bail!("Section {key:?} is not a block."),
+        None => bail!("save is missing required section {key:?}"),
+    }
+}
+
+fn raw_section<'a>(body: &'a [u8], sections: &HashMap<String, SectionValue>, key: &str) -> Option<&'a [u8]> {
+    match sections.get(key)? {
+        SectionValue::Block { start, end } => Some(&body[*start..*end]),
+        SectionValue::Atom(_) => None,
+    }
+}
+
+/// Extract every raw table from a save body.
+pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
+    let mut timings = Vec::new();
+    let clock = std::time::Instant::now();
+    let keys: Vec<&str> = TARGET_SECTIONS.iter().chain(REFERENCE_SECTIONS.iter()).copied().collect();
+    let sections = extract_top_level_sections(body, &keys)?;
+    timings.push(("sections", clock.elapsed().as_secs_f64()));
+
+    let parse = |key: &str| -> Result<Tape> {
+        let (start, end) = section_block(&sections, key)?;
+        Tape::parse(body, start, end).with_context(|| format!("parsing section {key}"))
+    };
+    let clock = std::time::Instant::now();
+    let ((metadata, locations), ((markets, buildings), (pops, (countries, (provinces, subjects))))) = rayon::join(
+        || rayon::join(|| parse("metadata"), || parse("locations")),
+        || {
+            rayon::join(
+                || rayon::join(|| parse("market_manager"), || parse("building_manager")),
+                || {
+                    rayon::join(
+                        || references::population(patterns, raw_section(body, &sections, "population")),
+                        || {
+                            rayon::join(
+                                || references::countries(patterns, raw_section(body, &sections, "countries")),
+                                || {
+                                    rayon::join(
+                                        || references::provinces(patterns, raw_section(body, &sections, "provinces")),
+                                        || references::subjects(patterns, raw_section(body, &sections, "diplomacy_manager")),
+                                    )
+                                },
+                            )
+                        },
+                    )
+                },
+            )
+        },
+    );
+    let (metadata, locations, markets, buildings) = (metadata?, locations?, markets?, buildings?);
+    timings.push(("parse", clock.elapsed().as_secs_f64()));
+
+    let clock = std::time::Instant::now();
+    // metadata and the location slugs (compatibility.locations, 1-based)
+    let meta_root = Some(metadata.root);
+    let date = metadata.scalar_string(meta_root, b"date");
+    let playthrough_id = metadata.scalar_string(meta_root, b"playthrough_id");
+    let mut meta = Table::new();
+    meta.push("date", Column::Str(vec![date.clone()]));
+    meta.push("playthrough_name", Column::Str(vec![metadata.scalar_string(meta_root, b"playthrough_name")]));
+    meta.push("save_label", Column::Str(vec![metadata.scalar_string(meta_root, b"save_label")]));
+    meta.push("playthrough_id", Column::Str(vec![playthrough_id.clone()]));
+    let compatibility = metadata.first_block(meta_root, b"compatibility");
+    let mut slugs: HashMap<i64, String> = HashMap::new();
+    let mut slug_ids = Vec::new();
+    let mut slug_values = Vec::new();
+    if let Some(list) = metadata.first_block(compatibility, b"locations") {
+        for (index, value) in metadata.list_scalars(list).enumerate() {
+            let slug = value.to_py_str();
+            slugs.insert(index as i64 + 1, slug.clone());
+            slug_ids.push(Some(index as i64 + 1));
+            slug_values.push(Some(slug));
+        }
+    }
+    let mut slug_table = Table::new();
+    slug_table.push("location_id", Column::Int(slug_ids));
+    slug_table.push("slug", Column::Str(slug_values));
+
+    let located = locations_table(&locations, &slugs, &pops);
+    let (markets_table, goods_table) = markets_tables(&markets, &slugs);
+    let buildings_table = buildings_table(&buildings, &slugs, &located.market_by_location);
+
+    let mut countries_table = Table::new();
+    {
+        let c = &countries;
+        let ints = |f: fn(&references::Country) -> Option<i64>| Column::Int(c.iter().map(f).collect());
+        let floats = |f: fn(&references::Country) -> Option<f64>| Column::Float(c.iter().map(f).collect());
+        let strs = |f: fn(&references::Country) -> Option<String>| Column::Str(c.iter().map(f).collect());
+        countries_table.push("country_id", Column::Int(c.iter().map(|r| Some(r.id)).collect()));
+        countries_table.push("tag", strs(|r| r.tag.clone()));
+        countries_table.push("name", strs(|r| r.name.clone()));
+        countries_table.push("country_type", strs(|r| r.country_type.clone()));
+        countries_table.push("rank", strs(|r| r.rank.clone()));
+        countries_table.push("capital", ints(|r| r.capital));
+        countries_table.push("primary_culture", ints(|r| r.primary_culture));
+        countries_table.push("primary_religion", ints(|r| r.primary_religion));
+        countries_table.push("population", floats(|r| r.population));
+        countries_table.push("gold", floats(|r| r.gold));
+        countries_table.push("stability", floats(|r| r.stability));
+        countries_table.push("prestige", floats(|r| r.prestige));
+        countries_table.push("government_power", floats(|r| r.government_power));
+        countries_table.push("purity", floats(|r| r.purity));
+        countries_table.push("righteousness", floats(|r| r.righteousness));
+        countries_table.push("expense", floats(|r| r.expense));
+        countries_table.push("loan_capacity", floats(|r| r.loan_capacity));
+        countries_table.push("coin_minting", floats(|r| r.coin_minting));
+        countries_table.push("score_ADM", floats(|r| r.score_adm));
+        countries_table.push("score_MIL", floats(|r| r.score_mil));
+        countries_table.push("owned_locations_count", ints(|r| Some(r.owned_locations_count)));
+        countries_table.push("controlled_locations_count", ints(|r| Some(r.controlled_locations_count)));
+        countries_table.push("core_locations_count", ints(|r| Some(r.core_locations_count)));
+    }
+    let mut subjects_table = Table::new();
+    subjects_table.push("subject_id", Column::Int(subjects.iter().map(|s| Some(s.0)).collect()));
+    subjects_table.push("overlord_country_id", Column::Int(subjects.iter().map(|s| Some(s.1)).collect()));
+    subjects_table.push("subject_type", Column::Str(subjects.iter().map(|s| Some(s.2.clone())).collect()));
+    let mut provinces_table = Table::new();
+    provinces_table.push("province_id", Column::Int(provinces.iter().map(|p| Some(p.0)).collect()));
+    provinces_table.push("province_definition", Column::Str(provinces.iter().map(|p| p.1.clone()).collect()));
+    timings.push(("tables", clock.elapsed().as_secs_f64()));
+
+    Ok(Extracted {
+        tables: vec![
+            ("metadata", meta),
+            ("location_slugs", slug_table),
+            ("countries_raw", countries_table),
+            ("subjects_raw", subjects_table),
+            ("provinces_raw", provinces_table),
+            ("locations_raw", located.table),
+            ("markets_raw", markets_table),
+            ("market_goods_raw", goods_table),
+            ("buildings_raw", buildings_table),
+        ],
+        date,
+        playthrough_id,
+        timings,
+    })
+}

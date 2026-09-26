@@ -1,0 +1,124 @@
+//! `eu5save extract --out DIR [--jobs N] SAVE...`
+//!
+//! Every save is read once into memory (the file must not change while it is read, otherwise the save
+//! is reported as transient), its tables are written to `DIR/<save stem>/<table>.parquet`, and one JSON
+//! line per save goes to stdout.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use anyhow::{bail, Context, Result};
+use serde_json::json;
+
+use eu5save::extract::{body, extract};
+use eu5save::references::Patterns;
+use eu5save::table::Column;
+
+struct Args {
+    out: PathBuf,
+    jobs: usize,
+    saves: Vec<PathBuf>,
+}
+
+fn parse_args() -> Result<Args> {
+    let mut args = std::env::args().skip(1);
+    match args.next().as_deref() {
+        Some("extract") => {}
+        Some("--version") => {
+            println!("eu5save {}", env!("CARGO_PKG_VERSION"));
+            std::process::exit(0);
+        }
+        _ => bail!("usage: eu5save extract --out DIR [--jobs N] SAVE..."),
+    }
+    let mut out = None;
+    let mut jobs = 2usize;
+    let mut saves = Vec::new();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--out" => out = Some(PathBuf::from(args.next().context("--out needs a value")?)),
+            "--jobs" => jobs = args.next().context("--jobs needs a value")?.parse()?,
+            _ => saves.push(PathBuf::from(arg)),
+        }
+    }
+    Ok(Args { out: out.context("--out is required")?, jobs: jobs.max(1), saves })
+}
+
+fn file_state(path: &Path) -> Result<(u64, f64)> {
+    let meta = std::fs::metadata(path)?;
+    let mtime = meta.modified()?.duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+    Ok((meta.len(), mtime))
+}
+
+fn process(save: &Path, out_root: &Path, patterns: &Patterns) -> serde_json::Value {
+    let started = Instant::now();
+    let result = (|| -> Result<serde_json::Value> {
+        let before = file_state(save)?;
+        let bytes = std::fs::read(save).with_context(|| format!("reading {}", save.display()))?;
+        let after = file_state(save)?;
+        let read_s = started.elapsed().as_secs_f64();
+        if before != after || bytes.len() as u64 != after.0 {
+            return Ok(json!({"save": save, "ok": false, "transient": true, "error": "save changed while reading"}));
+        }
+        let extracted = extract(body(&bytes)?, patterns)?;
+        let stem = save.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let dir = out_root.join(&stem);
+        std::fs::create_dir_all(&dir)?;
+        let write_clock = Instant::now();
+        let mut rows = serde_json::Map::new();
+        for (name, mut table) in extracted.tables {
+            if name == "metadata" {
+                table.columns.insert(0, ("path".into(), Column::Str(vec![Some(save.to_string_lossy().into_owned())])));
+                table.columns.insert(1, ("mtime".into(), Column::Float(vec![Some(after.1)])));
+                table.columns.insert(2, ("size".into(), Column::Int(vec![Some(after.0 as i64)])));
+            }
+            let count = table.write_parquet(&dir.join(format!("{name}.parquet")))?;
+            rows.insert(name.into(), json!(count));
+        }
+        let mut timings = serde_json::Map::new();
+        timings.insert("read".into(), json!(read_s));
+        for (name, seconds) in extracted.timings {
+            timings.insert(name.into(), json!(seconds));
+        }
+        timings.insert("write".into(), json!(write_clock.elapsed().as_secs_f64()));
+        Ok(json!({
+            "save": save,
+            "ok": true,
+            "out": dir,
+            "bytes": after.0,
+            "mtime": after.1,
+            "date": extracted.date,
+            "playthrough_id": extracted.playthrough_id,
+            "seconds": started.elapsed().as_secs_f64(),
+            "timings": timings,
+            "rows": rows,
+        }))
+    })();
+    result.unwrap_or_else(|error| json!({"save": save, "ok": false, "transient": false, "error": format!("{error:#}")}))
+}
+
+fn main() -> Result<()> {
+    let args = parse_args()?;
+    let patterns = Patterns::new();
+    let next = AtomicUsize::new(0);
+    let stdout = Mutex::new(std::io::stdout());
+    let started = SystemTime::now();
+    std::thread::scope(|scope| {
+        for _ in 0..args.jobs.min(args.saves.len().max(1)) {
+            scope.spawn(|| loop {
+                let index = next.fetch_add(1, Ordering::SeqCst);
+                let Some(save) = args.saves.get(index) else { break };
+                let line = process(save, &args.out, &patterns);
+                let out = stdout.lock().expect("stdout lock");
+                use std::io::Write;
+                let mut out = out;
+                let _ = writeln!(out, "{line}");
+                let _ = out.flush();
+            });
+        }
+    });
+    let elapsed = started.elapsed().map(|d| d.as_secs_f64()).unwrap_or(0.0);
+    eprintln!("eu5save: {} saves in {elapsed:.1}s", args.saves.len());
+    Ok(())
+}
