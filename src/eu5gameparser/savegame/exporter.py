@@ -7,6 +7,7 @@ from typing import Any
 
 import polars as pl
 
+from eu5gameparser import _native
 from eu5gameparser.clausewitz.parser import parse_value_text
 from eu5gameparser.clausewitz.syntax import CEntry, CList, Value
 from eu5gameparser.domain.buildings import BuildingData
@@ -261,6 +262,8 @@ def _normalize_rakaly_root(data: dict[str, Any]) -> dict[str, Any]:
 
 
 def _extract_top_level_sections(text: str, keys: frozenset[str]) -> dict[str, str]:
+    if _native.native is not None:
+        return dict(_native.native.extract_top_level_sections(text, set(keys)))
     result: dict[str, str] = {}
     index = 0
     length = len(text)
@@ -333,6 +336,8 @@ def _read_atom(text: str, index: int) -> tuple[str, int]:
 
 
 def _matching_brace(text: str, open_index: int) -> int:
+    if _native.native is not None:
+        return _native.native.matching_brace(text, open_index)
     depth = 0
     index = open_index
     in_string = False

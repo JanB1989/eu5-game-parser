@@ -4,6 +4,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from eu5gameparser import _native
+
 
 CountryMetadataValue = str | float | int | bool | None
 
@@ -282,6 +284,8 @@ def _scalar_float(value: Any) -> float | None:
 
 
 def _matching_brace(text: str, open_index: int) -> int:
+    if _native.native is not None:
+        return _native.native.matching_brace(text, open_index)
     depth = 0
     index = open_index
     in_string = False
