@@ -310,6 +310,817 @@ def _merge_population(
     return {**row, **values}
 
 
+# Prices view: plain strings (not f-strings) so the JavaScript keeps single braces.
+_PRICES_CSS = r"""
+    thead { position: sticky; top: 0; z-index: 3; }
+    thead th { position: static; }
+    th.group {
+      border-bottom: 2px solid #d7e0ec;
+      color: #334155;
+      text-align: center;
+    }
+    td.heat { color: #172033; }
+    .price-panel {
+      align-content: start;
+      background: #f6f8fb;
+      display: grid;
+      gap: 12px;
+      min-height: 0;
+      min-width: 0;
+      overflow: auto;
+      padding: 12px;
+    }
+    .price-card {
+      background: #ffffff;
+      border: 1px solid #d7e0ec;
+      border-radius: 8px;
+      display: grid;
+      gap: 12px;
+      min-width: 0;
+      padding: 12px;
+    }
+    .section-title { font-size: 14px; font-weight: 700; }
+    .price-key { color: #5b677a; font-size: 12px; font-weight: 400; margin-left: 6px; }
+    .price-tiles {
+      display: grid;
+      gap: 8px;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    }
+    .price-tile {
+      background: #f8fafc;
+      border: 1px solid #dce5ef;
+      border-radius: 6px;
+      padding: 8px;
+    }
+    .price-tile .metric-value { font-size: 15px; font-variant-numeric: tabular-nums; }
+    .price-tile-sub {
+      color: #5b677a;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      margin-top: 2px;
+    }
+    .price-split {
+      display: grid;
+      gap: 12px;
+      grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+    }
+    .price-lists { display: grid; gap: 10px; align-content: start; }
+    .price-list-title {
+      color: #5b677a;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+    }
+    .price-list { display: grid; gap: 2px; }
+    .price-list button {
+      border: 0;
+      border-radius: 4px;
+      display: grid;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      gap: 10px;
+      grid-template-columns: minmax(0, 1fr) auto auto;
+      min-height: 26px;
+      padding: 3px 6px;
+      text-align: left;
+    }
+    .price-list button span:first-child { overflow: hidden; text-overflow: ellipsis; }
+    .price-list button span:last-child { color: #5b677a; min-width: 52px; text-align: right; }
+    .histogram svg { display: block; height: auto; width: 100%; }
+    .heatmap-head {
+      align-items: flex-end;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      justify-content: space-between;
+    }
+    .heatmap-legend {
+      align-items: center;
+      color: #5b677a;
+      display: flex;
+      flex-wrap: wrap;
+      font-size: 11px;
+      gap: 16px;
+    }
+    .legend-scale { display: grid; gap: 2px; width: 280px; }
+    .legend-bar { border-radius: 3px; height: 10px; }
+    .legend-ticks { height: 14px; position: relative; }
+    .legend-ticks span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+    .legend-swatch {
+      background: #ffffff;
+      border: 1px solid #c5d0de;
+      display: inline-block;
+      height: 10px;
+      margin-right: 4px;
+      vertical-align: middle;
+      width: 12px;
+    }
+    .heatmap-scroll { overflow-x: auto; }
+    #priceHeatmap { cursor: crosshair; display: block; }
+    .price-tooltip {
+      background: #172033;
+      border-radius: 6px;
+      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.25);
+      color: #ffffff;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.45;
+      padding: 6px 8px;
+      pointer-events: none;
+      position: fixed;
+      white-space: pre;
+      z-index: 20;
+    }
+    @media (max-width: 1100px) {
+      .price-split { grid-template-columns: 1fr; }
+    }
+"""
+
+_PRICES_JS = r"""
+    // ---- Prices view: every price as absolute and as a multiple of the good's base (default) price ----
+    const PRICE_FLOOR = 0.2;  // engine price floor: 20 % of the base price
+    const PRICE_CAP = 3.0;    // highest multiple of base the engine lets a price reach (observed in saves)
+    const HISTOGRAM_BINS = 14;
+    const HEAT_STOPS = [
+      [-1, [24, 79, 149]],
+      [-0.5, [85, 152, 231]],
+      [0, [235, 233, 228]],
+      [0.5, [230, 103, 103]],
+      [1, [168, 47, 46]]
+    ];
+    const worldPriceColumns = [
+      { key: "name", label: "Good", format: "text" },
+      { key: "base", label: "Base", format: "price", group: "Absolute", title: "Default price" },
+      { key: "avg_abs", label: "Avg", format: "price", group: "Absolute", title: "Volume-weighted average price" },
+      { key: "min_abs", label: "Min", format: "price", group: "Absolute" },
+      { key: "max_abs", label: "Max", format: "price", group: "Absolute" },
+      { key: "avg_ratio", label: "Avg", format: "ratio", heat: true, group: "× base", title: "Volume-weighted average ÷ base" },
+      { key: "median_ratio", label: "Median", format: "ratio", heat: true, group: "× base" },
+      { key: "p10_ratio", label: "P10", format: "ratio", heat: true, group: "× base", title: "10 % of markets are cheaper" },
+      { key: "p90_ratio", label: "P90", format: "ratio", heat: true, group: "× base", title: "10 % of markets are dearer" },
+      { key: "spread", label: "P90÷P10", format: "ratio", group: "× base", title: "How uneven prices are between markets" },
+      { key: "markets", label: "Traded", format: "count", group: "Markets", title: "Markets that trade the good" },
+      { key: "floor_share", label: "Floor", format: "percent", group: "Markets", title: "Share of markets at the price floor (0.2× base)" },
+      { key: "cap_share", label: "Cap", format: "percent", group: "Markets", title: "Share of markets at the price cap (3× base)" },
+      { key: "sd_ratio", label: "S÷D", format: "ratio", group: "Markets", title: "World supply ÷ demand" }
+    ];
+    const marketPriceColumns = [
+      { key: "name", label: "Good", format: "text" },
+      { key: "base", label: "Base", format: "price", group: "Absolute", title: "Default price" },
+      { key: "price", label: "Price", format: "price", group: "Absolute", title: "Price in this market" },
+      { key: "ratio", label: "Here", format: "ratio", heat: true, group: "× base", title: "Price in this market ÷ base" },
+      { key: "world_median_ratio", label: "World", format: "ratio", heat: true, group: "× base", title: "Median over all markets ÷ base" },
+      { key: "vs_world", label: "Here÷World", format: "ratio", heat: true, group: "× base", title: "This market against the world median" },
+      { key: "rank", label: "Rank", format: "percent", group: "This market", title: "0 % = cheapest market for this good, 100 % = dearest" },
+      { key: "supply", label: "Supply", format: "amount", group: "This market" },
+      { key: "demand", label: "Demand", format: "amount", group: "This market" },
+      { key: "sd_ratio", label: "S÷D", format: "ratio", group: "This market", title: "Supply ÷ demand in this market" }
+    ];
+    const priceSort = { key: "avg_ratio", direction: "desc" };
+    let heatmapOrder = "level";
+    let heatmapGeometry = null;
+
+    const pricedMarketGoods = marketGoods
+      .filter(row => row.price !== null && row.price !== undefined && Number(row.default_price) > 0)
+      .map(row => ({
+        market_id: row.market_id,
+        market_center_slug: row.market_center_slug,
+        good_id: row.good_id,
+        price: Number(row.price),
+        base: Number(row.default_price),
+        ratio: Number(row.price) / Number(row.default_price),
+        supply: Number(row.supply || 0),
+        demand: Number(row.demand || 0)
+      }));
+    const pricesByGood = new Map();
+    const pricesByMarketGood = new Map();
+    const logRatiosByMarket = new Map();
+    for (const row of pricedMarketGoods) {
+      if (!pricesByGood.has(row.good_id)) pricesByGood.set(row.good_id, []);
+      pricesByGood.get(row.good_id).push(row);
+      pricesByMarketGood.set(`${row.market_id}:${row.good_id}`, row);
+      if (!logRatiosByMarket.has(row.market_id)) logRatiosByMarket.set(row.market_id, []);
+      logRatiosByMarket.get(row.market_id).push(Math.log(row.ratio));
+    }
+    for (const rows of pricesByGood.values()) rows.sort((left, right) => left.ratio - right.ratio);
+    const marketPriceLevel = new Map(
+      [...logRatiosByMarket.entries()].map(([marketId, logs]) => [
+        marketId,
+        quantile(logs.slice().sort((left, right) => left - right), 0.5)
+      ])
+    );
+
+    function quantile(sorted, q) {
+      if (!sorted.length) return null;
+      const position = (sorted.length - 1) * q;
+      const lower = Math.floor(position);
+      const upper = Math.ceil(position);
+      return sorted[lower] + (sorted[upper] - sorted[lower]) * (position - lower);
+    }
+    function isAtFloor(ratio) { return ratio <= PRICE_FLOOR * 1.001; }
+    function isAtCap(ratio) { return ratio >= PRICE_CAP * 0.999; }
+    function worldPriceStats(good) {
+      const rows = pricesByGood.get(good.good_id) || [];
+      const ratios = rows.map(row => row.ratio);
+      const base = rows.length ? rows[0].base : (Number(good.default_price) || null);
+      const supply = rows.reduce((sum, row) => sum + row.supply, 0);
+      const demand = rows.reduce((sum, row) => sum + row.demand, 0);
+      const volume = supply + demand;
+      let avgRatio = null;
+      if (rows.length) {
+        avgRatio = volume > 0
+          ? rows.reduce((sum, row) => sum + row.ratio * (row.supply + row.demand), 0) / volume
+          : ratios.reduce((sum, value) => sum + value, 0) / ratios.length;
+      }
+      const p10 = quantile(ratios, 0.1);
+      const p90 = quantile(ratios, 0.9);
+      return {
+        good_id: good.good_id,
+        name: goodName(good.good_id),
+        base,
+        avg_abs: avgRatio === null || base === null ? null : avgRatio * base,
+        min_abs: rows.length ? rows[0].price : null,
+        max_abs: rows.length ? rows[rows.length - 1].price : null,
+        avg_ratio: avgRatio,
+        median_ratio: quantile(ratios, 0.5),
+        p10_ratio: p10,
+        p90_ratio: p90,
+        min_ratio: rows.length ? ratios[0] : null,
+        max_ratio: rows.length ? ratios[ratios.length - 1] : null,
+        spread: p10 > 0 && p90 !== null ? p90 / p10 : null,
+        markets: rows.length,
+        floor_share: rows.length ? ratios.filter(isAtFloor).length / rows.length : null,
+        cap_share: rows.length ? ratios.filter(isAtCap).length / rows.length : null,
+        supply,
+        demand,
+        sd_ratio: demand > 0 ? supply / demand : null
+      };
+    }
+    const worldPriceRows = goods.map(worldPriceStats);
+    const worldPriceByGood = new Map(worldPriceRows.map(row => [row.good_id, row]));
+
+    function marketPriceRows(marketId) {
+      return goods.map(good => {
+        const world = worldPriceByGood.get(good.good_id);
+        const row = pricesByMarketGood.get(`${marketId}:${good.good_id}`);
+        const result = {
+          good_id: good.good_id,
+          name: world.name,
+          base: world.base,
+          world_median_ratio: world.median_ratio,
+          price: null,
+          ratio: null,
+          vs_world: null,
+          rank: null,
+          supply: null,
+          demand: null,
+          sd_ratio: null
+        };
+        if (!row) return result;
+        const others = pricesByGood.get(good.good_id) || [];
+        const cheaper = others.filter(other => other.ratio < row.ratio - 1e-9).length;
+        return {
+          ...result,
+          price: row.price,
+          ratio: row.ratio,
+          vs_world: world.median_ratio ? row.ratio / world.median_ratio : null,
+          rank: others.length > 1 ? cheaper / (others.length - 1) : null,
+          supply: row.supply,
+          demand: row.demand,
+          sd_ratio: row.demand > 0 ? row.supply / row.demand : null
+        };
+      });
+    }
+    function priceColumns() {
+      return selectedMarketId === null ? worldPriceColumns : marketPriceColumns;
+    }
+    function sortedPriceRows() {
+      const columns = priceColumns();
+      if (!columns.some(column => column.key === priceSort.key)) {
+        priceSort.key = selectedMarketId === null ? "avg_ratio" : "ratio";
+        priceSort.direction = "desc";
+      }
+      const rows = selectedMarketId === null ? worldPriceRows.slice() : marketPriceRows(selectedMarketId);
+      return rows.sort((left, right) => {
+        const leftValue = sortableValue(left, priceSort.key);
+        const rightValue = sortableValue(right, priceSort.key);
+        if (leftValue === null && rightValue === null) return left.name.localeCompare(right.name);
+        if (leftValue === null) return 1;
+        if (rightValue === null) return -1;
+        const result = typeof leftValue === "number" && typeof rightValue === "number"
+          ? leftValue - rightValue
+          : String(leftValue).localeCompare(String(rightValue));
+        if (result === 0) return left.name.localeCompare(right.name);
+        return priceSort.direction === "asc" ? result : -result;
+      });
+    }
+    function setPriceSort(key) {
+      if (priceSort.key === key) {
+        priceSort.direction = priceSort.direction === "asc" ? "desc" : "asc";
+      } else {
+        const column = priceColumns().find(item => item.key === key);
+        priceSort.key = key;
+        priceSort.direction = column && column.format === "text" ? "asc" : "desc";
+      }
+      render();
+    }
+
+    function heatPosition(ratio) {
+      if (!(ratio > 0)) return 0;
+      const value = Math.log(ratio);
+      return value < 0
+        ? Math.max(-1, value / -Math.log(PRICE_FLOOR))
+        : Math.min(1, value / Math.log(PRICE_CAP));
+    }
+    function heatRgb(ratio) {
+      const t = heatPosition(ratio);
+      for (let index = 1; index < HEAT_STOPS.length; index += 1) {
+        const [rightT, rightColor] = HEAT_STOPS[index];
+        if (t <= rightT) {
+          const [leftT, leftColor] = HEAT_STOPS[index - 1];
+          const share = (t - leftT) / (rightT - leftT);
+          return leftColor.map((channel, i) => Math.round(channel + (rightColor[i] - channel) * share));
+        }
+      }
+      return HEAT_STOPS[HEAT_STOPS.length - 1][1];
+    }
+    function heatColor(ratio) {
+      const [red, green, blue] = heatRgb(ratio);
+      return `rgb(${red}, ${green}, ${blue})`;
+    }
+    function heatTint(ratio) {
+      const [red, green, blue] = heatRgb(ratio).map(channel => Math.round(255 + (channel - 255) * 0.45));
+      return `rgb(${red}, ${green}, ${blue})`;
+    }
+    function isMissing(value) {
+      return value === null || value === undefined || !Number.isFinite(Number(value));
+    }
+    function formatPrice(value) {
+      if (isMissing(value)) return "–";
+      return Number(value).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+    function formatRatio(value) {
+      if (isMissing(value)) return "–";
+      return `${Number(value).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}×`;
+    }
+    function formatPercent(value) {
+      if (isMissing(value)) return "–";
+      return `${Math.round(Number(value) * 100)} %`;
+    }
+    function formatPriceCell(value, format) {
+      if (format === "price") return formatPrice(value);
+      if (format === "ratio") return formatRatio(value);
+      if (format === "percent") return formatPercent(value);
+      if (format === "count") return isMissing(value) ? "–" : formatOverviewNumber(value);
+      if (format === "amount") return isMissing(value) ? "–" : formatNumber(value);
+      return compactText(value);
+    }
+
+    function renderPriceTable() {
+      const columns = priceColumns();
+      const groupRow = document.getElementById("goodsGroupRow");
+      groupRow.replaceChildren();
+      groupRow.style.display = "";
+      for (let index = 0; index < columns.length;) {
+        const group = columns[index].group || "";
+        let span = 1;
+        while (index + span < columns.length && (columns[index + span].group || "") === group) span += 1;
+        const th = document.createElement("th");
+        th.colSpan = span;
+        th.textContent = group;
+        if (group) th.className = "group";
+        groupRow.append(th);
+        index += span;
+      }
+      const header = document.getElementById("goodsHeaderRow");
+      header.replaceChildren();
+      for (const column of columns) {
+        const th = document.createElement("th");
+        th.className = column.format === "text" ? "sortable" : "numeric sortable";
+        if (column.title) th.title = column.title;
+        const button = document.createElement("button");
+        button.className = "sort-header";
+        button.type = "button";
+        button.addEventListener("click", () => setPriceSort(column.key));
+        const label = document.createElement("span");
+        label.textContent = column.label;
+        const indicator = document.createElement("span");
+        indicator.className = "sort-indicator";
+        indicator.textContent = priceSort.key === column.key ? (priceSort.direction === "asc" ? "^" : "v") : "";
+        button.append(label, indicator);
+        th.append(button);
+        header.append(th);
+      }
+      document.getElementById("goodsFooterRow").replaceChildren();
+      const body = document.getElementById("goodsBody");
+      body.replaceChildren();
+      for (const row of sortedPriceRows()) {
+        const tr = document.createElement("tr");
+        if (row.good_id === selectedGood) tr.className = "selected";
+        tr.addEventListener("click", () => selectPriceGood(row.good_id));
+        for (const column of columns) {
+          const td = document.createElement("td");
+          const value = row[column.key];
+          td.textContent = formatPriceCell(value, column.format);
+          if (column.format === "text") {
+            td.title = `${row.name} (${row.good_id})`;
+          } else {
+            td.className = "numeric";
+            if (!isMissing(value)) td.title = exactNumberTitle(value);
+          }
+          if (column.heat && !isMissing(value)) {
+            td.classList.add("heat");
+            td.style.background = heatTint(value);
+          }
+          tr.append(td);
+        }
+        body.append(tr);
+      }
+    }
+
+    const priceTooltip = document.getElementById("priceTooltip");
+    function showPriceTooltip(event, text) {
+      priceTooltip.textContent = text;
+      priceTooltip.classList.remove("hidden");
+      const pad = 14;
+      const box = priceTooltip.getBoundingClientRect();
+      let x = event.clientX + pad;
+      let y = event.clientY + pad;
+      if (x + box.width > window.innerWidth - 8) x = event.clientX - box.width - pad;
+      if (y + box.height > window.innerHeight - 8) y = event.clientY - box.height - pad;
+      priceTooltip.style.left = `${x}px`;
+      priceTooltip.style.top = `${y}px`;
+    }
+    function hidePriceTooltip() {
+      priceTooltip.classList.add("hidden");
+    }
+    function selectPriceGood(goodId) {
+      selectedGood = goodId;
+      document.getElementById("goodSearch").value = selectedGood;
+      render();
+    }
+    function selectPriceMarket(marketId) {
+      selectedMarketId = marketId;
+      document.getElementById("marketSearch").value = marketLabel(selectedMarket());
+      render();
+    }
+    function marketShortLabel(marketId) {
+      const market = markets.find(item => item.market_id === marketId);
+      return market ? (market.market_center_slug || `Market #${marketId}`) : `Market #${marketId}`;
+    }
+    function priceTile(label, value, sub) {
+      const tile = document.createElement("div");
+      tile.className = "price-tile";
+      const labelNode = document.createElement("div");
+      labelNode.className = "metric-label";
+      labelNode.textContent = label;
+      const valueNode = document.createElement("div");
+      valueNode.className = "metric-value";
+      valueNode.textContent = value;
+      const subNode = document.createElement("div");
+      subNode.className = "price-tile-sub";
+      subNode.textContent = sub;
+      tile.append(labelNode, valueNode, subNode);
+      return tile;
+    }
+    function svgNode(tag, attributes) {
+      const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+      for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+      return node;
+    }
+    function renderHistogram(container, rows, marker) {
+      const width = 560;
+      const height = 170;
+      const left = 34;
+      const right = 10;
+      const top = 16;
+      const bottom = 26;
+      const plotWidth = width - left - right;
+      const plotHeight = height - top - bottom;
+      const low = Math.log(PRICE_FLOOR);
+      const high = Math.log(PRICE_CAP);
+      const binOf = ratio => Math.min(
+        HISTOGRAM_BINS - 1,
+        Math.max(0, Math.floor(((Math.log(ratio) - low) / (high - low)) * HISTOGRAM_BINS))
+      );
+      const counts = new Array(HISTOGRAM_BINS).fill(0);
+      for (const row of rows) counts[binOf(row.ratio)] += 1;
+      const maxCount = Math.max(1, ...counts);
+      const xOf = ratio => left + ((Math.log(ratio) - low) / (high - low)) * plotWidth;
+      const svg = svgNode("svg", { viewBox: `0 0 ${width} ${height}`, role: "img" });
+      svg.append(svgNode("line", {
+        x1: left, x2: left + plotWidth, y1: top + plotHeight, y2: top + plotHeight, stroke: "#cbd5e1"
+      }));
+      const binWidth = plotWidth / HISTOGRAM_BINS;
+      for (let index = 0; index < HISTOGRAM_BINS; index += 1) {
+        const from = Math.exp(low + (index / HISTOGRAM_BINS) * (high - low));
+        const to = Math.exp(low + ((index + 1) / HISTOGRAM_BINS) * (high - low));
+        const barHeight = (counts[index] / maxCount) * plotHeight;
+        const x = left + index * binWidth;
+        if (counts[index] > 0) {
+          svg.append(svgNode("rect", {
+            x: x + 1,
+            y: top + plotHeight - barHeight,
+            width: Math.max(1, binWidth - 2),
+            height: barHeight,
+            rx: 2,
+            fill: heatColor(Math.sqrt(from * to))
+          }));
+        }
+        const target = svgNode("rect", {
+          x, y: top, width: binWidth, height: plotHeight, fill: "transparent"
+        });
+        const text = `${formatRatio(from)} – ${formatRatio(to)} base\n${counts[index]} markets`;
+        target.addEventListener("mousemove", event => showPriceTooltip(event, text));
+        target.addEventListener("mouseleave", hidePriceTooltip);
+        svg.append(target);
+      }
+      const baseX = xOf(1);
+      svg.append(svgNode("line", {
+        x1: baseX, x2: baseX, y1: top - 4, y2: top + plotHeight,
+        stroke: "#172033", "stroke-dasharray": "3 3", "stroke-opacity": 0.55, "pointer-events": "none"
+      }));
+      const baseLabel = svgNode("text", {
+        x: baseX + 4, y: top + 4, "font-size": 11, fill: "#475569", "pointer-events": "none"
+      });
+      baseLabel.textContent = "base";
+      svg.append(baseLabel);
+      if (marker !== null && marker !== undefined) {
+        const markerX = xOf(Math.min(PRICE_CAP, Math.max(PRICE_FLOOR, marker)));
+        svg.append(svgNode("line", {
+          x1: markerX, x2: markerX, y1: top - 8, y2: top + plotHeight,
+          stroke: "#172033", "stroke-width": 2, "pointer-events": "none"
+        }));
+      }
+      for (const tick of [0.2, 0.5, 1, 2, 3]) {
+        const label = svgNode("text", {
+          x: xOf(tick), y: height - 8, "font-size": 11, fill: "#5b677a", "text-anchor": "middle"
+        });
+        label.textContent = `${tick}×`;
+        svg.append(label);
+      }
+      const yLabel = svgNode("text", { x: left - 6, y: top + 4, "font-size": 11, fill: "#5b677a", "text-anchor": "end" });
+      yLabel.textContent = String(maxCount);
+      svg.append(yLabel);
+      const zeroLabel = svgNode("text", {
+        x: left - 6, y: top + plotHeight, "font-size": 11, fill: "#5b677a", "text-anchor": "end"
+      });
+      zeroLabel.textContent = "0";
+      svg.append(zeroLabel);
+      container.append(svg);
+    }
+    function priceList(title, rows) {
+      const wrapper = document.createElement("div");
+      const heading = document.createElement("div");
+      heading.className = "price-list-title";
+      heading.textContent = title;
+      const list = document.createElement("div");
+      list.className = "price-list";
+      for (const row of rows) {
+        const button = document.createElement("button");
+        button.type = "button";
+        if (row.market_id === selectedMarketId) button.classList.add("active");
+        const name = document.createElement("span");
+        name.textContent = marketShortLabel(row.market_id);
+        const price = document.createElement("span");
+        price.textContent = formatPrice(row.price);
+        const ratio = document.createElement("span");
+        ratio.textContent = formatRatio(row.ratio);
+        button.append(name, price, ratio);
+        button.title = `Supply ${formatNumber(row.supply)} · Demand ${formatNumber(row.demand)}`;
+        button.addEventListener("click", () => selectPriceMarket(row.market_id));
+        list.append(button);
+      }
+      wrapper.append(heading, list);
+      return wrapper;
+    }
+    function renderPriceDetail() {
+      const container = document.getElementById("priceDetail");
+      container.replaceChildren();
+      const world = worldPriceByGood.get(selectedGood);
+      if (!world) {
+        container.textContent = "Select a good in the table.";
+        return;
+      }
+      const title = document.createElement("div");
+      title.className = "section-title";
+      title.textContent = world.name;
+      const key = document.createElement("span");
+      key.className = "price-key";
+      key.textContent = world.good_id;
+      title.append(key);
+      const tiles = document.createElement("div");
+      tiles.className = "price-tiles";
+      tiles.append(
+        priceTile("Base", formatPrice(world.base), "default price"),
+        priceTile("Average", formatPrice(world.avg_abs), `${formatRatio(world.avg_ratio)} base, volume-weighted`),
+        priceTile(
+          "Median",
+          formatPrice(world.median_ratio === null ? null : world.median_ratio * world.base),
+          `${formatRatio(world.median_ratio)} base`
+        ),
+        priceTile(
+          "P10 – P90",
+          `${formatRatio(world.p10_ratio)} – ${formatRatio(world.p90_ratio)}`,
+          `spread ${formatRatio(world.spread)}`
+        ),
+        priceTile(
+          "Min / Max",
+          `${formatPrice(world.min_abs)} / ${formatPrice(world.max_abs)}`,
+          `${formatRatio(world.min_ratio)} / ${formatRatio(world.max_ratio)} base`
+        ),
+        priceTile(
+          "Floor / Cap",
+          `${formatPercent(world.floor_share)} / ${formatPercent(world.cap_share)}`,
+          `of ${formatOverviewNumber(world.markets)} markets`
+        )
+      );
+      let marker = null;
+      if (selectedMarketId !== null) {
+        const here = pricesByMarketGood.get(`${selectedMarketId}:${selectedGood}`);
+        if (here) {
+          marker = here.ratio;
+          const others = pricesByGood.get(selectedGood) || [];
+          const cheaper = others.filter(other => other.ratio < here.ratio - 1e-9).length;
+          const rank = others.length > 1 ? cheaper / (others.length - 1) : null;
+          tiles.append(priceTile(
+            marketShortLabel(selectedMarketId),
+            formatPrice(here.price),
+            `${formatRatio(here.ratio)} base · rank ${formatPercent(rank)}`
+          ));
+        } else {
+          tiles.append(priceTile(marketShortLabel(selectedMarketId), "–", "not traded here"));
+        }
+      }
+      const split = document.createElement("div");
+      split.className = "price-split";
+      const histogram = document.createElement("div");
+      histogram.className = "histogram";
+      const histogramTitle = document.createElement("div");
+      histogramTitle.className = "price-list-title";
+      histogramTitle.textContent = selectedMarketId === null
+        ? "Markets by price ÷ base"
+        : `Markets by price ÷ base · line = ${marketShortLabel(selectedMarketId)}`;
+      histogram.append(histogramTitle);
+      const rows = pricesByGood.get(selectedGood) || [];
+      renderHistogram(histogram, rows, marker);
+      const lists = document.createElement("div");
+      lists.className = "price-lists";
+      lists.append(
+        priceList("Cheapest markets", rows.slice(0, 5)),
+        priceList("Dearest markets", rows.slice(-5).reverse())
+      );
+      split.append(histogram, lists);
+      container.append(title, tiles, split);
+    }
+
+    function heatmapMarkets() {
+      const list = markets.slice();
+      if (heatmapOrder === "name") {
+        list.sort((left, right) => String(left.market_center_slug || "").localeCompare(String(right.market_center_slug || "")));
+      } else if (heatmapOrder === "population") {
+        list.sort((left, right) => Number(right.population || 0) - Number(left.population || 0));
+      } else {
+        list.sort((left, right) =>
+          (marketPriceLevel.get(left.market_id) ?? 0) - (marketPriceLevel.get(right.market_id) ?? 0)
+        );
+      }
+      return list;
+    }
+    function renderHeatmapLegend() {
+      const legend = document.getElementById("heatmapLegend");
+      if (legend.childElementCount) return;
+      const scale = document.createElement("div");
+      scale.className = "legend-scale";
+      const bar = document.createElement("div");
+      bar.className = "legend-bar";
+      const samples = [];
+      for (let index = 0; index <= 20; index += 1) {
+        const t = -1 + index / 10;
+        const ratio = t < 0 ? Math.exp(-t * Math.log(PRICE_FLOOR)) : Math.exp(t * Math.log(PRICE_CAP));
+        samples.push(`${heatColor(ratio)} ${index * 5}%`);
+      }
+      bar.style.background = `linear-gradient(to right, ${samples.join(", ")})`;
+      const ticks = document.createElement("div");
+      ticks.className = "legend-ticks";
+      for (const tick of [0.2, 0.5, 1, 2, 3]) {
+        const span = document.createElement("span");
+        span.style.left = `${((heatPosition(tick) + 1) / 2) * 100}%`;
+        span.textContent = tick === 0.2 ? "0.2× floor" : tick === 3 ? "3× cap" : `${tick}×`;
+        ticks.append(span);
+      }
+      scale.append(bar, ticks);
+      const missing = document.createElement("div");
+      const swatch = document.createElement("span");
+      swatch.className = "legend-swatch";
+      missing.append(swatch, document.createTextNode("not traded"));
+      legend.append(scale, missing);
+    }
+    function renderHeatmap() {
+      renderHeatmapLegend();
+      const canvas = document.getElementById("priceHeatmap");
+      const scroll = canvas.parentElement;
+      const rows = sortedPriceRows();
+      const cols = heatmapMarkets();
+      const labelWidth = 150;
+      const rowHeight = 12;
+      const available = Math.max(200, scroll.clientWidth - labelWidth - 4);
+      const cellWidth = Math.max(3, Math.floor(available / Math.max(1, cols.length)));
+      const width = labelWidth + cellWidth * cols.length;
+      const height = rowHeight * rows.length;
+      const ratio = window.devicePixelRatio || 1;
+      canvas.width = Math.round(width * ratio);
+      canvas.height = Math.round(height * ratio);
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
+      const context = canvas.getContext("2d");
+      context.setTransform(ratio, 0, 0, ratio, 0, 0);
+      context.clearRect(0, 0, width, height);
+      context.font = "11px Inter, Segoe UI, system-ui, sans-serif";
+      context.textBaseline = "middle";
+      const gap = cellWidth >= 4 ? 1 : 0;
+      rows.forEach((row, rowIndex) => {
+        const y = rowIndex * rowHeight;
+        context.fillStyle = row.good_id === selectedGood ? "#172033" : "#475569";
+        let label = row.name;
+        while (label.length > 1 && context.measureText(label).width > labelWidth - 10) label = label.slice(0, -1);
+        if (label !== row.name) label = `${label.slice(0, -1)}…`;
+        context.fillText(label, 0, y + rowHeight / 2);
+        cols.forEach((market, colIndex) => {
+          const cell = pricesByMarketGood.get(`${market.market_id}:${row.good_id}`);
+          context.fillStyle = cell ? heatColor(cell.ratio) : "#ffffff";
+          context.fillRect(labelWidth + colIndex * cellWidth, y, cellWidth - gap, rowHeight - 1);
+        });
+      });
+      context.strokeStyle = "#172033";
+      context.lineWidth = 1.5;
+      const selectedRow = rows.findIndex(row => row.good_id === selectedGood);
+      if (selectedRow >= 0) {
+        context.strokeRect(labelWidth - 1, selectedRow * rowHeight - 0.5, cellWidth * cols.length + 1, rowHeight);
+      }
+      const selectedCol = cols.findIndex(market => market.market_id === selectedMarketId);
+      if (selectedCol >= 0) {
+        context.strokeRect(labelWidth + selectedCol * cellWidth - 0.5, 0, cellWidth, height);
+      }
+      heatmapGeometry = { labelWidth, cellWidth, rowHeight, rows, cols };
+    }
+    function heatmapHit(event) {
+      if (!heatmapGeometry) return null;
+      const box = event.currentTarget.getBoundingClientRect();
+      const x = event.clientX - box.left;
+      const y = event.clientY - box.top;
+      const rowIndex = Math.floor(y / heatmapGeometry.rowHeight);
+      const row = heatmapGeometry.rows[rowIndex];
+      if (!row) return null;
+      if (x < heatmapGeometry.labelWidth) return { row, market: null };
+      const market = heatmapGeometry.cols[Math.floor((x - heatmapGeometry.labelWidth) / heatmapGeometry.cellWidth)];
+      return market ? { row, market } : null;
+    }
+    const heatmapCanvas = document.getElementById("priceHeatmap");
+    heatmapCanvas.addEventListener("mousemove", event => {
+      const hit = heatmapHit(event);
+      if (!hit) {
+        hidePriceTooltip();
+        return;
+      }
+      if (!hit.market) {
+        showPriceTooltip(event, `${hit.row.name}\nclick to select`);
+        return;
+      }
+      const cell = pricesByMarketGood.get(`${hit.market.market_id}:${hit.row.good_id}`);
+      const place = marketShortLabel(hit.market.market_id);
+      showPriceTooltip(
+        event,
+        cell
+          ? `${hit.row.name} · ${place}\nPrice ${formatPrice(cell.price)} (${formatRatio(cell.ratio)} of base ${formatPrice(cell.base)})\nSupply ${formatNumber(cell.supply)} · Demand ${formatNumber(cell.demand)}`
+          : `${hit.row.name} · ${place}\nnot traded`
+      );
+    });
+    heatmapCanvas.addEventListener("mouseleave", hidePriceTooltip);
+    heatmapCanvas.addEventListener("click", event => {
+      const hit = heatmapHit(event);
+      if (!hit) return;
+      selectedGood = hit.row.good_id;
+      document.getElementById("goodSearch").value = selectedGood;
+      if (hit.market) selectedMarketId = hit.market.market_id;
+      document.getElementById("marketSearch").value = marketLabel(selectedMarket());
+      render();
+    });
+    document.getElementById("heatmapOrder").addEventListener("change", event => {
+      heatmapOrder = event.target.value;
+      renderHeatmap();
+    });
+    window.addEventListener("resize", () => {
+      if (currentView === "prices") renderHeatmap();
+    });
+    function renderPricePanel() {
+      hidePriceTooltip();
+      renderPriceDetail();
+      renderHeatmap();
+    }
+"""
+
+
 def _standalone_html(payload: dict[str, Any]) -> str:
     metadata = payload.get("metadata") or {}
     title = "EU5 Savegame Market Explorer"
@@ -568,6 +1379,7 @@ def _standalone_html(payload: dict[str, Any]) -> str:
       min-width: 0;
       width: 100%;
     }}
+{_PRICES_CSS}
     .hidden {{ display: none; }}
     @media (max-width: 1100px) {{
       body {{ overflow: auto; }}
@@ -590,6 +1402,7 @@ def _standalone_html(payload: dict[str, Any]) -> str:
       <div class="spacer"></div>
       <div class="tabs">
         <button id="overviewTab" type="button" class="active">Overview</button>
+        <button id="pricesTab" type="button">Prices</button>
         <button id="flowTab" type="button">Good Flow</button>
       </div>
       <div class="controls">
@@ -624,6 +1437,7 @@ def _standalone_html(payload: dict[str, Any]) -> str:
         <div class="table-wrap">
           <table>
             <thead>
+              <tr id="goodsGroupRow"></tr>
               <tr id="goodsHeaderRow"></tr>
             </thead>
             <tbody id="goodsBody"></tbody>
@@ -634,7 +1448,28 @@ def _standalone_html(payload: dict[str, Any]) -> str:
         </div>
       </aside>
       <div id="cy"></div>
+      <section id="pricePanel" class="price-panel" style="display: none">
+        <div id="priceDetail" class="price-card"></div>
+        <div class="price-card">
+          <div class="heatmap-head">
+            <div>
+              <div class="section-title">Price ÷ base in every market</div>
+              <div class="meta">Rows follow the table order. Click a cell to open that good and market.</div>
+            </div>
+            <label class="meta">Markets
+              <select id="heatmapOrder">
+                <option value="level">cheapest to dearest</option>
+                <option value="population">by population</option>
+                <option value="name">by name</option>
+              </select>
+            </label>
+          </div>
+          <div id="heatmapLegend" class="heatmap-legend"></div>
+          <div class="heatmap-scroll"><canvas id="priceHeatmap"></canvas></div>
+        </div>
+      </section>
     </main>
+    <div id="priceTooltip" class="price-tooltip hidden"></div>
   </div>
   <script>
     const payload = {json.dumps(payload, ensure_ascii=False)};
@@ -1039,6 +1874,13 @@ def _standalone_html(payload: dict[str, Any]) -> str:
       }});
     }}
     function renderTable() {{
+      if (currentView === "prices") {{
+        renderPriceTable();
+        return;
+      }}
+      const groupRow = document.getElementById("goodsGroupRow");
+      groupRow.replaceChildren();
+      groupRow.style.display = "none";
       renderTableHeader();
       const body = document.getElementById("goodsBody");
       body.replaceChildren();
@@ -1072,6 +1914,13 @@ def _standalone_html(payload: dict[str, Any]) -> str:
         "hidden",
         currentView !== "overview"
       );
+      document.getElementById("goodsMetrics").classList.toggle("hidden", currentView === "prices");
+      document.getElementById("labourPool").classList.toggle("hidden", currentView === "prices");
+      if (currentView === "prices") {{
+        document.getElementById("scopeLabel").textContent =
+          `Prices · ${{marketLabel(selectedMarket())}} · absolute and as a multiple of base`;
+        return;
+      }}
       const row = selectedGoodRow() || {{ supply: 0, demand: 0, net: 0 }};
       setOverviewNumber(document.getElementById("supplyMetric"), row.supply);
       setOverviewNumber(document.getElementById("demandMetric"), row.demand);
@@ -1417,15 +2266,25 @@ def _standalone_html(payload: dict[str, Any]) -> str:
     }}
     function syncTabs() {{
       document.getElementById("overviewTab").classList.toggle("active", currentView === "overview");
+      document.getElementById("pricesTab").classList.toggle("active", currentView === "prices");
       document.getElementById("flowTab").classList.toggle("active", currentView === "flow");
     }}
     function render() {{
       renderTable();
       updateMetrics();
       syncTabs();
+      const showPrices = currentView === "prices";
+      document.getElementById("cy").style.display = showPrices ? "none" : "";
+      document.getElementById("pricePanel").style.display = showPrices ? "" : "none";
+      if (showPrices) {{
+        renderPricePanel();
+        return;
+      }}
+      cy.resize();
       if (currentView === "overview") renderOverviewGraph();
       else renderGraph();
     }}
+{_PRICES_JS}
     enhanceSearchInput(
       document.getElementById("goodSearch"),
       value => matchingGoodId(value),
@@ -1446,6 +2305,10 @@ def _standalone_html(payload: dict[str, Any]) -> str:
     );
     document.getElementById("overviewTab").addEventListener("click", () => {{
       currentView = "overview";
+      render();
+    }});
+    document.getElementById("pricesTab").addEventListener("click", () => {{
+      currentView = "prices";
       render();
     }});
     document.getElementById("flowTab").addEventListener("click", () => {{

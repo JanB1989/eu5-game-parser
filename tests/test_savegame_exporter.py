@@ -587,6 +587,11 @@ def test_write_savegame_explorer_html_embeds_market_graph_data(tmp_path: Path) -
     assert "function renderFoodMarketTable" not in html
     assert "function renderFoodGraph" not in html
     assert "function goodName" in html
+    assert 'id="pricesTab"' in html
+    assert 'id="priceHeatmap"' in html
+    assert "function worldPriceStats" in html
+    assert "function renderHeatmap" in html
+    assert "{{" not in html.split("<script>", 1)[1], "prices script must not carry f-string braces"
     assert 'id="goodsHeaderRow"' in html
     assert 'id="goodsFooterRow"' in html
     assert 'id="labourPool"' in html
