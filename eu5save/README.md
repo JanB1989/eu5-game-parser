@@ -4,7 +4,9 @@ Reads EU5 text saves and writes every savegame table as Parquet. It replaced the
 (2026-09-27) and produces identical tables, about 30–60× faster at a fifth of the memory. Verified table by
 table against the Python parser on 5 saves (1347–1838) with the same game data, and on all 100 saves of a run
 against a dataset the Python parser built the night before (identical apart from one production method whose
-game data changed in between). A full run of 100 saves ingests in 140 s (was about 90 minutes).
+game data changed in between). A full run of 100 saves ingests in 140 s (was about 90 minutes); with
+mimalloc and 12 jobs (2026-09-27) all 194 saves of the save folder take 131 s, 64 saves 64 s, and an ingest
+with nothing new about 4 s.
 
 | per 600 MB save | pure Python (old) | eu5save |
 | --- | --- | --- |
@@ -26,6 +28,18 @@ game data changed in between). A full run of 100 saves ingests in 140 s (was abo
    Game data (production methods, goods, building pop types, location hierarchy) comes as JSON written by
    `eu5gameparser.savegame.engine.write_game_data`.
 6. **Write**: every table is encoded in memory (zstd level 1, no statistics) in parallel and written once.
+
+The allocator is **mimalloc** (`main.rs`). With the platform allocator the save threads serialised on the
+Windows heap: 12 jobs were slower than 4. With mimalloc, per 24 saves on a Ryzen 9 9950X:
+
+| jobs | 4 | 8 | 12 | 16 |
+| --- | --- | --- | --- | --- |
+| system allocator | 1.26 s/save | – | 1.64 s/save | – |
+| mimalloc | 0.86 s/save | 0.61 s/save | 0.59 s/save | 0.57 s/save |
+
+Past ~8 jobs the gain flattens (memory bandwidth). Each job needs about 1 GB (12 jobs peak ~11 GB on the
+Windows side). The default is 12 (`DEFAULT_JOBS` in `engine.py`, override with `EU5SAVE_JOBS` or
+`--workers`). Batches hold two saves per job and are extracted while Python stores the previous batch.
 
 Python (`eu5gameparser.savegame.engine`) adds the pieces that depend on Python state: the countries table
 (Polars dtype inference), the market population pools, the catalogs with localized names.
@@ -65,6 +79,20 @@ interop with Windows paths. Otherwise the Linux build runs.
 | `EU5SAVE_BIN` | run this binary |
 | `EU5SAVE_PLATFORM=linux` | never use the Windows build |
 | `EU5SAVE_WINDOWS_DIR` | where to place the Windows build (default derived from the save path) |
+| `EU5SAVE_JOBS` | saves parsed at once (default 12) |
+
+The Windows build needs `CFLAGS_x86_64_pc_windows_gnu = "-Wno-error=date-time"` for zig cc to compile
+mimalloc; `.cargo/config.toml` sets it.
+
+## Ingest bookkeeping (`dataset.py`)
+
+- A save is skipped when its file state (resolved path, mtime, size) or its size plus the hash of its first
+  64 KB is already in the manifest. Only saves with an unknown file state are hashed, in parallel.
+- The save folder is resolved once and file states are read in parallel threads: every `Path.resolve()` of
+  a file under `/mnt/c` walks all path components through the WSL file bridge (about 11 s for 200 saves).
+- Saves from another map version (some locations resolve, some do not) are recorded in
+  `<dataset>/rejected.json` and skipped until their file changes. Delete the file to retry them. A load order
+  that resolves no location at all is a configuration error and is never recorded.
 
 ## Command line
 

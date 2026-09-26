@@ -33,6 +33,7 @@ from eu5gameparser.savegame import (
     write_savegame_parquet,
     write_savegame_progression_html,
 )
+from eu5gameparser.savegame.engine import DEFAULT_JOBS
 
 app = typer.Typer(help="Parse Europa Universalis V game files.")
 savegame_app = typer.Typer(help="Parse and analyze EU5 savegames.")
@@ -277,7 +278,7 @@ def savegame_ingest(
         Path, typer.Option(help="Load-order TOML file.")
     ] = DEFAULT_LOAD_ORDER_PATH,
     profile: Annotated[str, typer.Option(help="Data profile to parse.")] = "merged_default",
-    workers: Annotated[int, typer.Option(help="Parallel save parser workers.")] = 1,
+    workers: Annotated[int, typer.Option(help="Saves parsed at once.")] = DEFAULT_JOBS,
     min_file_age: Annotated[
         float,
         typer.Option(help="Skip saves modified less than this many seconds ago."),
@@ -297,6 +298,7 @@ def savegame_ingest(
     typer.echo(f"skipped: {len(result.skipped)}")
     typer.echo(f"busy: {len(result.transient)}")
     typer.echo(f"failures: {len(result.failures)}")
+    typer.echo(f"other map (skipped, see rejected.json): {len(result.dataset.read_rejected())}")
     typer.echo(f"seconds: {result.elapsed_seconds:.2f}")
     if result.transient:
         for transient in result.transient[:10]:
@@ -320,7 +322,7 @@ def savegame_watch(
         Path, typer.Option(help="Load-order TOML file.")
     ] = DEFAULT_LOAD_ORDER_PATH,
     profile: Annotated[str, typer.Option(help="Data profile to parse.")] = "merged_default",
-    workers: Annotated[int, typer.Option(help="Parallel save parser workers.")] = 1,
+    workers: Annotated[int, typer.Option(help="Saves parsed at once.")] = DEFAULT_JOBS,
     interval: Annotated[float, typer.Option(help="Seconds between ingest cycles.")] = 30.0,
     min_file_age: Annotated[
         float,
@@ -405,7 +407,7 @@ def savegame_benchmark(
         Path, typer.Option(help="Load-order TOML file.")
     ] = DEFAULT_LOAD_ORDER_PATH,
     profile: Annotated[str, typer.Option(help="Data profile to parse.")] = "merged_default",
-    workers: Annotated[int, typer.Option(help="Parallel save parser workers.")] = 1,
+    workers: Annotated[int, typer.Option(help="Saves parsed at once.")] = DEFAULT_JOBS,
     top_n: Annotated[int, typer.Option(help="Top entities to include in progression HTML.")] = 40,
     profile_output: Annotated[
         Path | None,

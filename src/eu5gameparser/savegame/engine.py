@@ -48,6 +48,9 @@ ENGINE_TABLES = (
     "accounting_checks",
 )
 MAX_SAVES_PER_CALL = 40  # keeps the Windows command line well below its 32k character limit
+# Saves the engine parses at once. Each needs ~1 GB on the side that runs the engine (Windows for
+# saves on a Windows drive); past ~8 the gain flattens (memory bandwidth). Override: EU5SAVE_JOBS.
+DEFAULT_JOBS = int(os.environ.get("EU5SAVE_JOBS", "12"))
 
 
 class EngineError(RuntimeError):
@@ -138,7 +141,7 @@ class EngineContext:
         return cls(eu5_data=eu5, hierarchy=hierarchy, catalogs=catalogs, game_data_path=game_data)
 
     def extract(
-        self, saves: Iterable[str | Path], out_dir: str | Path, *, jobs: int = 4
+        self, saves: Iterable[str | Path], out_dir: str | Path, *, jobs: int = DEFAULT_JOBS
     ) -> list[EngineResult]:
         return run_engine(saves, out_dir, game_data=self.game_data_path, jobs=jobs)
 
@@ -249,7 +252,7 @@ def run_engine(
     out_dir: str | Path,
     *,
     game_data: str | Path,
-    jobs: int = 4,
+    jobs: int = DEFAULT_JOBS,
 ) -> list[EngineResult]:
     """Extract every save into `out_dir/<save stem>/`; one result per save (failures included)."""
     save_list = [Path(s).resolve() for s in saves]

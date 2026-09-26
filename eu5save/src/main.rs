@@ -18,6 +18,11 @@ use eu5save::gamedata::GameData;
 use eu5save::references::Patterns;
 use eu5save::table::Column;
 
+// Many saves are parsed at once and each allocates millions of small strings and vectors; the platform
+// allocators (the Windows heap in particular) serialise those threads, mimalloc keeps per-thread heaps.
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 struct Args {
     out: PathBuf,
     jobs: usize,

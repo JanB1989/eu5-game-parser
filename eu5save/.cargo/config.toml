@@ -1,0 +1,3 @@
+# zig cc (cargo zigbuild, Windows exe) turns mimalloc's __DATE__/__TIME__ banner into an error.
+[env]
+CFLAGS_x86_64_pc_windows_gnu = "-Wno-error=date-time"

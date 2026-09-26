@@ -20,6 +20,7 @@ import polars as pl
 import psutil
 
 from eu5gameparser.load_order import DEFAULT_LOAD_ORDER_PATH
+from eu5gameparser.savegame.engine import DEFAULT_JOBS
 from eu5gameparser.savegame.exporter import (
     DEFAULT_SAVE_GAMES_DIR,
     POP_TOTAL_COLUMNS,
@@ -50,7 +51,7 @@ class SaveFileState:
 
     @property
     def state_key(self) -> str:
-        return f"{self.path.resolve()}|{self.mtime_ns}|{self.size}"
+        return f"{self.path}|{self.mtime_ns}|{self.size}"
 
 
 @dataclass(frozen=True)
@@ -80,7 +81,10 @@ class SaveChangedError(TransientSaveError):
 
 
 class MissingLocationHierarchyError(RuntimeError):
-    pass
+    def __init__(self, message: str, *, other_map: bool = False) -> None:
+        super().__init__(message)
+        # some locations resolve and some do not: the save was made on another map version
+        self.other_map = other_map
 
 
 class SavegameDataset:
@@ -94,6 +98,23 @@ class SavegameDataset:
     @property
     def tables_root(self) -> Path:
         return self.root / "tables"
+
+    @property
+    def rejected_path(self) -> Path:
+        """Saves from another map version by file state; skipped until the file changes."""
+        return self.root / "rejected.json"
+
+    def read_rejected(self) -> dict[str, dict[str, Any]]:
+        try:
+            return json.loads(self.rejected_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+
+    def add_rejected(self, rows: dict[str, dict[str, Any]]) -> None:
+        if rows:
+            self.root.mkdir(parents=True, exist_ok=True)
+            rejected = self.read_rejected() | rows
+            self.rejected_path.write_text(json.dumps(rejected, indent=1), encoding="utf-8")
 
     def read_manifest(self) -> pl.DataFrame:
         if not self.manifest_path.exists():
@@ -190,13 +211,19 @@ def parse_ingame_date(value: Any) -> tuple[int | None, int | None, int | None]:
 
 
 def discover_playthroughs(save_dir: str | Path = DEFAULT_SAVE_GAMES_DIR) -> dict[str, list[Path]]:
-    directory = Path(save_dir)
     groups: dict[str, list[Path]] = {}
-    if not directory.is_dir():
-        return groups
-    for path in sorted(directory.glob("*.eu5"), key=lambda item: item.stat().st_mtime):
-        groups.setdefault(playthrough_id_from_path(path), []).append(path.resolve())
+    for path in sorted(_save_files(save_dir), key=lambda item: item.stat().st_mtime):
+        groups.setdefault(playthrough_id_from_path(path), []).append(path)
     return groups
+
+
+def _save_files(save_dir: str | Path) -> list[Path]:
+    """The folder's saves as resolved paths. The folder is resolved once: resolving every file walks
+    all path components, one round trip each through the WSL file bridge (~11 s for 200 saves)."""
+    directory = Path(save_dir)
+    if not directory.is_dir():
+        return []
+    return list(directory.resolve().glob("*.eu5"))
 
 
 def select_sample_saves(
@@ -237,32 +264,74 @@ def scan_for_work(
         if {"size", "partial_hash"}.issubset(manifest.columns)
         else set()
     )
+    processed_states |= set(dataset.read_rejected())
 
     if save_paths is None:
-        candidates = [
-            path.resolve()
-            for paths in discover_playthroughs(save_dir).values()
-            for path in paths
-            if is_save_stable(path, min_file_age_seconds=min_file_age_seconds)
-        ]
+        paths = _save_files(save_dir)
     else:
-        candidates = [
-            Path(path).resolve()
-            for path in save_paths
-            if Path(path).is_file()
-            and is_save_stable(path, min_file_age_seconds=min_file_age_seconds)
-        ]
+        paths = [Path(path).resolve() for path in save_paths if Path(path).is_file()]
+    candidates = stable_saves(paths, min_file_age_seconds=min_file_age_seconds)
 
+    # only saves whose file state is unknown need the content hash (renamed or copied saves)
+    unknown = [state for state in candidates if state.state_key not in processed_states]
+    hashes = dict(
+        zip((state.path for state in unknown), _parallel(_quick_hash, unknown), strict=True)
+    )
     work: list[Path] = []
     skipped: list[Path] = []
-    for path in sorted(candidates, key=lambda item: item.stat().st_mtime):
-        state = file_state(path)
-        quick_hash = partial_content_hash(path, state=state)
+    for state in sorted(candidates, key=lambda item: item.mtime_ns):
+        quick_hash = hashes.get(state.path)
         if state.state_key in processed_states or (state.size, quick_hash) in processed_hashes:
-            skipped.append(path)
-            continue
-        work.append(path)
+            skipped.append(state.path)
+        elif not isinstance(quick_hash, OSError):
+            work.append(state.path)
     return work, skipped
+
+
+def stable_saves(
+    paths: Iterable[str | Path], *, min_file_age_seconds: float = 10.0, settle_seconds: float = 0.05
+) -> list[SaveFileState]:
+    """States of the saves that are old enough and did not change over one shared settle wait."""
+    now = time.time()
+    first = [
+        state
+        for state in _parallel(file_state, list(paths))
+        if not isinstance(state, OSError)
+        and (min_file_age_seconds <= 0 or now - state.mtime >= min_file_age_seconds)
+    ]
+    if first and settle_seconds > 0:
+        time.sleep(settle_seconds)
+    again = _parallel(file_state, [state.path for state in first])
+    return [
+        state
+        for state, later in zip(first, again, strict=True)
+        if not isinstance(later, OSError)
+        and (later.mtime_ns, later.size) == (state.mtime_ns, state.size)
+    ]
+
+
+def _parallel(function: Any, items: list[Any]) -> list[Any]:
+    """Map an I/O-bound function over items with threads; an OSError replaces its result."""
+
+    def call(item: Any) -> Any:
+        try:
+            return function(item)
+        except OSError as exc:
+            return exc
+
+    if len(items) < 2:
+        return [call(item) for item in items]
+    with ThreadPoolExecutor(max_workers=min(16, len(items))) as pool:
+        return list(pool.map(call, items))
+
+
+def _quick_hash(state: SaveFileState) -> str:
+    return partial_content_hash(state.path, state=state)
+
+
+def _state_and_hash(path: Path) -> tuple[SaveFileState, str]:
+    state = file_state(path)
+    return state, partial_content_hash(path, state=state)
 
 
 def ingest_savegame_dataset(
@@ -272,14 +341,15 @@ def ingest_savegame_dataset(
     save_paths: Iterable[str | Path] | None = None,
     profile: str = "merged_default",
     load_order_path: str | Path = DEFAULT_LOAD_ORDER_PATH,
-    workers: int = 4,
+    workers: int = DEFAULT_JOBS,
     min_file_age_seconds: float = 10.0,
-    batch_size: int = 16,
+    batch_size: int | None = None,
 ) -> IngestResult:
     """Parse every new save with the Rust engine and store its tables as dataset snapshots.
 
     `workers` is the number of saves the engine parses at once. Batches of `batch_size` saves are
-    extracted while the previous batch is being stored.
+    extracted while the previous batch is being stored (default: two saves per worker, so a batch
+    never leaves workers idle for long).
     """
     from eu5gameparser.savegame.engine import EngineContext
 
@@ -296,6 +366,7 @@ def ingest_savegame_dataset(
     processed: list[dict[str, Any]] = []
     failures: list[dict[str, Any]] = []
     transient: list[dict[str, Any]] = []
+    rejected: dict[str, dict[str, Any]] = {}
     if not work:
         return IngestResult(
             dataset=dataset,
@@ -313,14 +384,15 @@ def ingest_savegame_dataset(
         profile=profile, load_order_path=load_order_path, work_dir=engine_root
     )
     states: dict[Path, tuple[SaveFileState, str]] = {}
-    for path in work:
-        try:
-            state = file_state(path)
-            states[path] = (state, partial_content_hash(path, state=state))
-        except OSError as exc:
-            transient.append({"path": str(path), "error": str(exc), "type": type(exc).__name__})
+    for path, state in zip(work, _parallel(_state_and_hash, work), strict=True):
+        if isinstance(state, OSError):
+            transient.append(
+                {"path": str(path), "error": str(state), "type": type(state).__name__}
+            )
+        else:
+            states[path] = state
     work = [path for path in work if path in states]
-    batches = list(_batches(work, max(1, batch_size)))
+    batches = list(_batches(work, max(1, batch_size or 2 * workers)))
 
     def extract(index: int) -> Any:
         return context.extract(batches[index], engine_root / f"batch_{index}", jobs=max(1, workers))
@@ -374,6 +446,13 @@ def ingest_savegame_dataset(
                         transient.append(
                             {"path": str(save), "error": str(exc), "type": type(exc).__name__}
                         )
+                    except MissingLocationHierarchyError as exc:
+                        failures.append(
+                            {"path": str(save), "error": str(exc), "type": type(exc).__name__}
+                        )
+                        if exc.other_map:
+                            key = states[save][0].state_key
+                            rejected[key] = {"path": str(save), "error": str(exc)}
                     except Exception as exc:  # pragma: no cover - surfaced in reports
                         failures.append(
                             {"path": str(save), "error": str(exc), "type": type(exc).__name__}
@@ -389,6 +468,7 @@ def ingest_savegame_dataset(
                     flush=True,
                 )
     finally:
+        dataset.add_rejected(rejected)
         shutil.rmtree(engine_root, ignore_errors=True)
     return IngestResult(
         dataset=dataset,
@@ -546,7 +626,7 @@ def watch_savegame_dataset(
     save_dir: str | Path = DEFAULT_SAVE_GAMES_DIR,
     profile: str = "merged_default",
     load_order_path: str | Path = DEFAULT_LOAD_ORDER_PATH,
-    workers: int = 1,
+    workers: int = DEFAULT_JOBS,
     interval_seconds: float = 30.0,
     min_file_age_seconds: float = 0.0,
     max_cycles: int | None = None,
@@ -599,6 +679,14 @@ def _validate_progression_location_hierarchy(
             blank_columns.append(f"{column} ({blank_rows}/{locations.height} blank)")
     if not missing_columns and not blank_columns:
         return
+    most_blank = max(
+        (
+            locations.filter(pl.col(c).is_null() | (pl.col(c).cast(pl.Utf8) == "")).height
+            for c in REQUIRED_LOCATION_HIERARCHY_COLUMNS
+            if c in locations.columns
+        ),
+        default=0,
+    )
     details = []
     if missing_columns:
         details.append("missing columns: " + ", ".join(missing_columns))
@@ -609,7 +697,8 @@ def _validate_progression_location_hierarchy(
         + "; ".join(details)
         + f". profile={profile!r}, load_order_path={str(load_order_path)!r}. "
         "Check that the load-order roots resolve to EU5 game/mod data containing "
-        "game/in_game/map_data/definitions.txt."
+        "game/in_game/map_data/definitions.txt.",
+        other_map=not missing_columns and 0 < most_blank < locations.height,
     )
 
 
@@ -620,7 +709,7 @@ def benchmark_savegame_progression(
     sample: str = "latest",
     profile: str = "merged_default",
     load_order_path: str | Path = DEFAULT_LOAD_ORDER_PATH,
-    workers: int = 1,
+    workers: int = DEFAULT_JOBS,
     top_n: int = 40,
     profile_output: str | Path | None = None,
 ) -> BenchmarkResult:
@@ -699,7 +788,9 @@ def benchmark_savegame_progression(
 
 
 def file_state(path: str | Path) -> SaveFileState:
-    save = Path(path).resolve()
+    # absolute paths are taken as given (callers resolve the save folder once, see `_save_files`)
+    save = Path(path)
+    save = save if save.is_absolute() else save.resolve()
     stat = save.stat()
     return SaveFileState(
         path=save,
@@ -707,24 +798,6 @@ def file_state(path: str | Path) -> SaveFileState:
         mtime_ns=stat.st_mtime_ns,
         size=stat.st_size,
     )
-
-
-def is_save_stable(
-    path: str | Path,
-    *,
-    min_file_age_seconds: float = 10.0,
-    settle_seconds: float = 0.05,
-) -> bool:
-    save = Path(path)
-    if not save.is_file():
-        return False
-    first = file_state(save)
-    if min_file_age_seconds > 0 and time.time() - first.mtime < min_file_age_seconds:
-        return False
-    if settle_seconds > 0:
-        time.sleep(settle_seconds)
-    second = file_state(save)
-    return first.mtime_ns == second.mtime_ns and first.size == second.size
 
 
 def partial_content_hash(path: str | Path, *, state: SaveFileState | None = None) -> str:

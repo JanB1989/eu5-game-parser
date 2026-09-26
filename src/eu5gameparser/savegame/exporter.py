@@ -113,7 +113,8 @@ def latest_save_path(save_dir: str | Path = DEFAULT_SAVE_GAMES_DIR) -> Path | No
 def is_text_save(path: str | Path) -> bool:
     save_path = Path(path)
     try:
-        head = save_path.read_bytes()[:256]
+        with save_path.open("rb") as handle:
+            head = handle.read(256)
     except OSError:
         return False
     if not head.startswith(b"SAV") or b"\n" not in head:

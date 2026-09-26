@@ -197,6 +197,40 @@ def test_ingest_reports_engine_failures_and_continues(tmp_path: Path, monkeypatc
     assert result.failures[0]["path"] == str(saves[0].resolve())
 
 
+def test_ingest_remembers_saves_from_another_map_and_skips_them(tmp_path: Path, monkeypatch) -> None:
+    from dataclasses import replace as replace_tables
+
+    import polars as pl
+
+    from eu5gameparser.savegame.engine import EngineContext
+
+    saves = _numbered_saves(tmp_path, 2)
+    original = EngineContext.assemble
+
+    def old_map_first(self, result):
+        tables = original(self, result)
+        if result.save.name != saves[0].name:
+            return tables
+        blank_first = pl.int_range(pl.len()) == 0
+        locations = tables.locations.with_columns(
+            pl.when(blank_first).then(None).otherwise(pl.col("province_slug")).alias("province_slug")
+        )
+        return replace_tables(tables, locations=locations)
+
+    monkeypatch.setattr(EngineContext, "assemble", old_map_first)
+    options = dict(
+        save_paths=saves, profile="vanilla", load_order_path=_load_order_file(tmp_path), min_file_age_seconds=0
+    )
+    first = ingest_savegame_dataset(tmp_path / "dataset", **options)
+    second = ingest_savegame_dataset(tmp_path / "dataset", **options)
+
+    assert len(first.processed) == 1
+    assert first.failures[0]["type"] == "MissingLocationHierarchyError"
+    assert list(first.dataset.read_rejected().values())[0]["path"] == str(saves[0].resolve())
+    assert not second.processed and not second.failures
+    assert sorted(second.skipped) == sorted(save.resolve() for save in saves)
+
+
 def test_ingest_skips_renamed_autosave_with_same_content(tmp_path: Path) -> None:
     save_a = tmp_path / "autosave_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee_1.eu5"
     save_b = tmp_path / "autosave_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee_2.eu5"
