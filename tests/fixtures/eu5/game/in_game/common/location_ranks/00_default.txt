@@ -1,0 +1,11 @@
+﻿megalopolis = {
+	rank_modifier = {
+		free_building_levels = 200
+	}
+}
+
+city = {
+	rank_modifier = {
+		free_building_levels = 100
+	}
+}

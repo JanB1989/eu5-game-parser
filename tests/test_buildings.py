@@ -18,6 +18,8 @@ def test_load_building_tables_from_synthetic_fixture() -> None:
         "infrastructure_category",
     ]
     assert set(data.buildings["name"].to_list()) == {
+        "local_governor",  # governors.txt serves the location-modifier domain tests
+        "naval_governor",
         "mason",
         "bridge_infrastructure",
         "late_workshop",

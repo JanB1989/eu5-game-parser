@@ -10,7 +10,7 @@ import shutil
 import threading
 import time
 from collections.abc import Iterable
-from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -24,9 +24,7 @@ from eu5gameparser.savegame.exporter import (
     DEFAULT_SAVE_GAMES_DIR,
     POP_TOTAL_COLUMNS,
     POP_TYPES,
-    is_text_save,
     latest_save_path,
-    load_savegame_tables,
 )
 
 AUTOSAVE_RE = re.compile(r"^autosave_([a-f0-9-]+)(?:_\d+)?\.eu5$", re.IGNORECASE)
@@ -232,9 +230,7 @@ def scan_for_work(
     dataset = SavegameDataset(output)
     manifest = dataset.read_manifest()
     processed_states = (
-        set(manifest.get_column("state_key").to_list())
-        if "state_key" in manifest
-        else set()
+        set(manifest.get_column("state_key").to_list()) if "state_key" in manifest else set()
     )
     processed_hashes = (
         set(manifest.select(["size", "partial_hash"]).iter_rows())
@@ -276,11 +272,17 @@ def ingest_savegame_dataset(
     save_paths: Iterable[str | Path] | None = None,
     profile: str = "merged_default",
     load_order_path: str | Path = DEFAULT_LOAD_ORDER_PATH,
-    workers: int = 1,
+    workers: int = 4,
     min_file_age_seconds: float = 10.0,
-    force_rakaly: bool = False,
-    include_extended: bool = False,
+    batch_size: int = 16,
 ) -> IngestResult:
+    """Parse every new save with the Rust engine and store its tables as dataset snapshots.
+
+    `workers` is the number of saves the engine parses at once. Batches of `batch_size` saves are
+    extracted while the previous batch is being stored.
+    """
+    from eu5gameparser.savegame.engine import EngineContext
+
     started = time.perf_counter()
     dataset = SavegameDataset(output)
     dataset.root.mkdir(parents=True, exist_ok=True)
@@ -294,9 +296,7 @@ def ingest_savegame_dataset(
     processed: list[dict[str, Any]] = []
     failures: list[dict[str, Any]] = []
     transient: list[dict[str, Any]] = []
-
     if not work:
-        _cleanup_ingest_staging(dataset)
         return IngestResult(
             dataset=dataset,
             processed=processed,
@@ -306,95 +306,97 @@ def ingest_savegame_dataset(
             elapsed_seconds=time.perf_counter() - started,
         )
 
-    batch_size = max(1, workers)
-    batches = list(_batches(work, batch_size))
-    for batch_index, batch in enumerate(batches, start=1):
-        batch_started = time.perf_counter()
-        batch_processed_before = len(processed)
-        batch_transient_before = len(transient)
-        batch_failures_before = len(failures)
-        rss_before = _current_rss_bytes(include_children=True)
-        memory = _MemorySampler(include_children=True)
-        memory.start()
+    engine_root = dataset.root / ".engine"
+    shutil.rmtree(engine_root, ignore_errors=True)
+    engine_root.mkdir(parents=True)
+    context = EngineContext.load(
+        profile=profile, load_order_path=load_order_path, work_dir=engine_root
+    )
+    states: dict[Path, tuple[SaveFileState, str]] = {}
+    for path in work:
+        try:
+            state = file_state(path)
+            states[path] = (state, partial_content_hash(path, state=state))
+        except OSError as exc:
+            transient.append({"path": str(path), "error": str(exc), "type": type(exc).__name__})
+    work = [path for path in work if path in states]
+    batches = list(_batches(work, max(1, batch_size)))
 
-        if len(batch) == 1:
-            _process_single_save_inline(
-                dataset,
-                batch[0],
-                profile=profile,
-                load_order_path=load_order_path,
-                force_rakaly=force_rakaly,
-                include_extended=include_extended,
-                processed=processed,
-                transient=transient,
-                failures=failures,
-            )
-        else:
-            max_workers = min(batch_size, len(batch))
-            with ProcessPoolExecutor(max_workers=max_workers) as executor:
-                futures = {
-                    executor.submit(
-                        _write_snapshot_worker,
-                        str(dataset.root),
-                        str(save_path),
-                        profile,
-                        str(load_order_path),
-                        force_rakaly,
-                        include_extended,
-                    ): save_path
-                    for save_path in batch
-                }
-                for future in as_completed(futures):
-                    save_path = futures[future]
+    def extract(index: int) -> Any:
+        return context.extract(batches[index], engine_root / f"batch_{index}", jobs=max(1, workers))
+
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(extract, 0) if batches else None
+            for index, batch in enumerate(batches):
+                batch_started = time.perf_counter()
+                results = pending.result()
+                pending = pool.submit(extract, index + 1) if index + 1 < len(batches) else None
+                before = (len(processed), len(transient), len(failures))
+                for result in results:
+                    save = result.save
+                    if not result.ok:
+                        target = transient if result.transient else failures
+                        target.append(
+                            {
+                                "path": str(save),
+                                "error": result.error or "engine failed",
+                                "type": "EngineError",
+                            }
+                        )
+                        continue
                     try:
-                        row = future.result()
+                        before_state, quick_hash = states[save]
+                        tables = context.assemble(result)
+                        _validate_progression_location_hierarchy(
+                            tables.locations, profile=profile, load_order_path=load_order_path
+                        )
+                        after_state = file_state(save)
+                        if (after_state.size, after_state.mtime_ns) != (
+                            before_state.size,
+                            before_state.mtime_ns,
+                        ):
+                            raise SaveChangedError(
+                                f"Save changed while it was being parsed: {save}"
+                            )
+                        row = _store_snapshot(
+                            dataset,
+                            save,
+                            tables,
+                            before=before_state,
+                            quick_hash=quick_hash,
+                            profile=profile,
+                            parse_seconds=result.seconds,
+                        )
                         processed.append(row)
                         dataset.write_manifest([row])
                     except TransientSaveError as exc:
                         transient.append(
-                            {
-                                "path": str(save_path),
-                                "error": str(exc),
-                                "type": type(exc).__name__,
-                            }
+                            {"path": str(save), "error": str(exc), "type": type(exc).__name__}
                         )
                     except Exception as exc:  # pragma: no cover - surfaced in reports
                         failures.append(
-                            {
-                                "path": str(save_path),
-                                "error": str(exc),
-                                "type": type(exc).__name__,
-                            }
+                            {"path": str(save), "error": str(exc), "type": type(exc).__name__}
                         )
-
-        rss_peak = memory.stop()
-        rss_after = _current_rss_bytes(include_children=True)
-        _print_ingest_batch_report(
-            batch_index=batch_index,
-            batch_count=len(batches),
-            save_count=len(batch),
-            processed=len(processed) - batch_processed_before,
-            transient=len(transient) - batch_transient_before,
-            failures=len(failures) - batch_failures_before,
-            seconds=time.perf_counter() - batch_started,
-            total_processed=len(processed),
-            skipped=len(skipped),
-            total_transient=len(transient),
-            total_failures=len(failures),
-            rss_before=rss_before,
-            rss_peak=rss_peak,
-            rss_after=rss_after,
-        )
-
-    _cleanup_ingest_staging(dataset)
-    elapsed = time.perf_counter() - started
+                    finally:
+                        if result.out is not None:
+                            shutil.rmtree(result.out, ignore_errors=True)
+                print(
+                    f"batch {index + 1}/{len(batches)}: saves={len(batch)} "
+                    f"processed={len(processed) - before[0]} transient={len(transient) - before[1]} "
+                    f"failures={len(failures) - before[2]} seconds={time.perf_counter() - batch_started:.1f} "
+                    f"total_processed={len(processed)} skipped={len(skipped)}",
+                    flush=True,
+                )
+    finally:
+        shutil.rmtree(engine_root, ignore_errors=True)
     return IngestResult(
         dataset=dataset,
         processed=processed,
         skipped=skipped,
         transient=transient,
         failures=failures,
-        elapsed_seconds=elapsed,
+        elapsed_seconds=time.perf_counter() - started,
     )
 
 
@@ -404,32 +406,59 @@ def write_snapshot_to_dataset(
     *,
     profile: str = "merged_default",
     load_order_path: str | Path = DEFAULT_LOAD_ORDER_PATH,
-    force_rakaly: bool = False,
-    include_extended: bool = False,
     eu5_data: Any | None = None,
 ) -> dict[str, Any]:
+    """Parse one save with the engine and store it as a dataset snapshot; returns the manifest row."""
+    from eu5gameparser.savegame.engine import EngineContext
+
     dataset = SavegameDataset(output)
     save = Path(save_path).resolve()
-    staged_save, before, quick_hash = _stage_stable_save_copy(dataset, save)
-    parse_started = time.perf_counter()
+    before = file_state(save)
+    quick_hash = partial_content_hash(save, state=before)
+    engine_root = dataset.root / ".engine"
+    shutil.rmtree(engine_root, ignore_errors=True)
+    engine_root.mkdir(parents=True)
     try:
-        source_format = "text" if is_text_save(staged_save) and not force_rakaly else "rakaly"
-        tables = load_savegame_tables(
-            save_path=staged_save,
+        context = EngineContext.load(
             profile=profile,
             load_order_path=load_order_path,
-            force_rakaly=force_rakaly,
+            work_dir=engine_root,
             eu5_data=eu5_data,
-            include_extended=include_extended,
         )
+        [result] = context.extract([save], engine_root / "out", jobs=1)
+        if not result.ok:
+            error = TransientSaveError if result.transient else RuntimeError
+            raise error(f"{save}: {result.error}")
+        tables = context.assemble(result)
         _validate_progression_location_hierarchy(
-            tables.locations,
+            tables.locations, profile=profile, load_order_path=load_order_path
+        )
+        after = file_state(save)
+        if (after.size, after.mtime_ns) != (before.size, before.mtime_ns):
+            raise SaveChangedError(f"Save changed while it was being parsed: {save}")
+        return _store_snapshot(
+            dataset,
+            save,
+            tables,
+            before=before,
+            quick_hash=quick_hash,
             profile=profile,
-            load_order_path=load_order_path,
+            parse_seconds=result.seconds,
         )
     finally:
-        staged_save.unlink(missing_ok=True)
+        shutil.rmtree(engine_root, ignore_errors=True)
 
+
+def _store_snapshot(
+    dataset: SavegameDataset,
+    save: Path,
+    tables: Any,
+    *,
+    before: SaveFileState,
+    quick_hash: str,
+    profile: str,
+    parse_seconds: float,
+) -> dict[str, Any]:
     metadata = tables.save_metadata.to_dicts()[0] if not tables.save_metadata.is_empty() else {}
     year, month, day = parse_ingame_date(metadata.get("date"))
     playthrough_id = playthrough_id_from_path(save)
@@ -453,9 +482,7 @@ def write_snapshot_to_dataset(
             year=year,
             month=month,
             day=day,
-        ).write_parquet(target, compression="zstd")
-
-    parse_elapsed = time.perf_counter() - parse_started
+        ).write_parquet(target, compression="zstd", compression_level=1)
     return {
         "manifest_version": MANIFEST_VERSION,
         "snapshot_id": snapshot_id,
@@ -474,45 +501,12 @@ def write_snapshot_to_dataset(
         "size": before.size,
         "partial_hash": quick_hash,
         "state_key": before.state_key,
-        "source_format": source_format,
+        "source_format": "text",
         "parser_profile": profile,
         "processed_at": datetime.now().isoformat(timespec="seconds"),
-        "parse_seconds": parse_elapsed,
+        "parse_seconds": parse_seconds,
         "row_counts_json": json.dumps(row_counts, sort_keys=True, separators=(",", ":")),
     }
-
-
-def _process_single_save_inline(
-    dataset: SavegameDataset,
-    save_path: Path,
-    *,
-    profile: str,
-    load_order_path: str | Path,
-    force_rakaly: bool,
-    include_extended: bool,
-    processed: list[dict[str, Any]],
-    transient: list[dict[str, Any]],
-    failures: list[dict[str, Any]],
-) -> None:
-    try:
-        row = write_snapshot_to_dataset(
-            dataset.root,
-            save_path,
-            profile=profile,
-            load_order_path=load_order_path,
-            force_rakaly=force_rakaly,
-            include_extended=include_extended,
-        )
-        processed.append(row)
-        dataset.write_manifest([row])
-    except TransientSaveError as exc:
-        transient.append(
-            {"path": str(save_path), "error": str(exc), "type": type(exc).__name__}
-        )
-    except Exception as exc:  # pragma: no cover - surfaced in CLI and benchmark reports
-        failures.append(
-            {"path": str(save_path), "error": str(exc), "type": type(exc).__name__}
-        )
 
 
 def _batches(items: list[Path], size: int) -> Iterable[list[Path]]:
@@ -521,78 +515,8 @@ def _batches(items: list[Path], size: int) -> Iterable[list[Path]]:
         yield items[start : start + batch_size]
 
 
-def _print_ingest_batch_report(
-    *,
-    batch_index: int,
-    batch_count: int,
-    save_count: int,
-    processed: int,
-    transient: int,
-    failures: int,
-    seconds: float,
-    total_processed: int,
-    skipped: int,
-    total_transient: int,
-    total_failures: int,
-    rss_before: int,
-    rss_peak: int,
-    rss_after: int,
-) -> None:
-    print(
-        " ".join(
-            [
-                f"batch {batch_index}/{batch_count}:",
-                f"saves={save_count}",
-                f"processed={processed}",
-                f"transient={transient}",
-                f"failures={failures}",
-                f"seconds={seconds:.1f}",
-                f"total_processed={total_processed}",
-                f"skipped={skipped}",
-                f"total_transient={total_transient}",
-                f"total_failures={total_failures}",
-                f"rss_before={_mib(rss_before)} MiB",
-                f"rss_peak={_mib(rss_peak)} MiB",
-                f"rss_after={_mib(rss_after)} MiB",
-            ]
-        ),
-        flush=True,
-    )
-
-
 def _mib(value: int) -> int:
     return round(value / (1024 * 1024))
-
-
-def _stage_stable_save_copy(
-    dataset: SavegameDataset, save: Path
-) -> tuple[Path, SaveFileState, str]:
-    try:
-        before = file_state(save)
-        quick_hash = partial_content_hash(save, state=before)
-    except OSError as exc:
-        raise SaveChangedError(f"Save disappeared before it could be staged: {save}") from exc
-
-    staging_root = dataset.root / ".ingest_staging"
-    staging_root.mkdir(parents=True, exist_ok=True)
-    staged = (
-        staging_root
-        / f"{os.getpid()}_{threading.get_ident()}_{_safe_id(save.stem)}_{before.mtime_ns}.eu5"
-    )
-    try:
-        shutil.copy2(save, staged)
-        staged_state = file_state(staged)
-        staged_hash = partial_content_hash(staged, state=staged_state)
-    except OSError as exc:
-        staged.unlink(missing_ok=True)
-        raise SaveChangedError(
-            f"Save changed or disappeared while it was being staged: {save}"
-        ) from exc
-
-    if before.size != staged_state.size or quick_hash != staged_hash:
-        staged.unlink(missing_ok=True)
-        raise SaveChangedError(f"Save was busy while it was being staged: {save}")
-    return staged, before, quick_hash
 
 
 def _cleanup_ingest_staging(
@@ -625,8 +549,6 @@ def watch_savegame_dataset(
     workers: int = 1,
     interval_seconds: float = 30.0,
     min_file_age_seconds: float = 0.0,
-    force_rakaly: bool = False,
-    include_extended: bool = False,
     max_cycles: int | None = None,
     on_cycle: Any | None = None,
 ) -> list[IngestResult]:
@@ -641,8 +563,6 @@ def watch_savegame_dataset(
             load_order_path=load_order_path,
             workers=workers,
             min_file_age_seconds=min_file_age_seconds,
-            force_rakaly=force_rakaly,
-            include_extended=include_extended,
         )
         if max_cycles is not None:
             results.append(result)
@@ -702,8 +622,6 @@ def benchmark_savegame_progression(
     load_order_path: str | Path = DEFAULT_LOAD_ORDER_PATH,
     workers: int = 1,
     top_n: int = 40,
-    force_rakaly: bool = False,
-    include_extended: bool = False,
     profile_output: str | Path | None = None,
 ) -> BenchmarkResult:
     from eu5gameparser.savegame.progression_html import write_savegame_progression_html
@@ -727,8 +645,6 @@ def benchmark_savegame_progression(
         load_order_path=load_order_path,
         workers=workers,
         min_file_age_seconds=0.0,
-        force_rakaly=force_rakaly,
-        include_extended=include_extended,
     )
     payload_started = time.perf_counter()
     playthrough = ingest.processed[0]["playthrough_id"] if ingest.processed else None
@@ -752,7 +668,6 @@ def benchmark_savegame_progression(
     legacy_size = _legacy_pickle_size(playthrough)
     report = {
         "sample": sample,
-        "include_extended": include_extended,
         "sample_count": len(sample_paths),
         "sample_bytes": sum(path.stat().st_size for path in sample_paths),
         "save_paths": [str(path) for path in sample_paths],
@@ -780,24 +695,6 @@ def benchmark_savegame_progression(
         report_path=report_path,
         html_path=html_path,
         profile_path=profile_path,
-    )
-
-
-def _write_snapshot_worker(
-    output: str,
-    save_path: str,
-    profile: str,
-    load_order_path: str,
-    force_rakaly: bool,
-    include_extended: bool,
-) -> dict[str, Any]:
-    return write_snapshot_to_dataset(
-        output,
-        save_path,
-        profile=profile,
-        load_order_path=load_order_path,
-        force_rakaly=force_rakaly,
-        include_extended=include_extended,
     )
 
 
@@ -915,9 +812,7 @@ def _overview_series(
             if value == 0:
                 continue
             pop_type = column.removeprefix("population_")
-            pops_by_type.append(
-                _series_row(row, pop_type=pop_type, value=value)
-            )
+            pops_by_type.append(_series_row(row, pop_type=pop_type, value=value))
 
     employment_rows = [
         {
@@ -1215,9 +1110,13 @@ def _cube_rows(
         return rows
     for dimension in dimensions:
         if dimension == "global":
-            grouped = lf.group_by(snapshot_columns).agg(metric_exprs).with_columns(
-                pl.lit("world").alias("_entity_key"),
-                pl.lit("World").alias("_entity_label"),
+            grouped = (
+                lf.group_by(snapshot_columns)
+                .agg(metric_exprs)
+                .with_columns(
+                    pl.lit("world").alias("_entity_key"),
+                    pl.lit("World").alias("_entity_label"),
+                )
             )
         elif dimension in columns:
             grouped = (

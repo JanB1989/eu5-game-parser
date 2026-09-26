@@ -614,3 +614,30 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
         timings,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unemployed_peasants_include_assimilation_and_levies() {
+        let text = b"{ population = { pop_stats = { peasants = { unemployed = 12.0 changes = { Starvation = -1.0 Assimilation = -4.0 LeviesOut = -3.0 } } laborers = { unemployed = 7.0 changes = { Assimilation = 4.0 } } } } }";
+        let tape = Tape::parse(text, 0, text.len()).unwrap();
+        let unemployed = unemployed_by_pop(&tape, tape.root);
+        assert_eq!(unemployed.get("peasants"), 5.0);
+        assert_eq!(unemployed.get("laborers"), 7.0);
+        assert_eq!(unemployed.sum(), 12.0);
+
+        let text = b"{ population = { pop_stats = { peasants = { unemployed = 2.0 changes = { Assimilation = -4.0 } } } } }";
+        let tape = Tape::parse(text, 0, text.len()).unwrap();
+        assert_eq!(unemployed_by_pop(&tape, tape.root).get("peasants"), 0.0);
+    }
+
+    #[test]
+    fn python_sum_is_compensated() {
+        // CPython >= 3.12 sum(): Neumaier-compensated
+        assert_eq!(py_sum([0.1, 0.2, 0.3]), 0.6);
+        assert_eq!(py_sum([1e100, 1.0, -1e100]), 1.0);
+        assert_eq!(py_sum(std::iter::empty()), 0.0);
+    }
+}

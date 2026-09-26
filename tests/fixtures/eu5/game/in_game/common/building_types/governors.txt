@@ -1,0 +1,11 @@
+﻿local_governor = {
+	modifier = {
+		local_proximity_source = 80
+	}
+}
+
+naval_governor = {
+	modifier = {
+		local_proximity_source = 80
+	}
+}

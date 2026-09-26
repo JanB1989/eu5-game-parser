@@ -1,0 +1,10 @@
+﻿hills = {
+	location_modifier = {
+		free_building_levels = -5
+	}
+}
+
+flatland = {
+	location_modifier = {
+	}
+}

@@ -29,3 +29,12 @@ tests/fixtures/eu5/game/in_game/common/*
 !tests/fixtures/eu5/game/in_game/common/advances/00_advances.txt
 !tests/fixtures/eu5/game/in_game/common/goods/
 !tests/fixtures/eu5/game/in_game/common/goods/00_test_goods.txt
+# synthetic fixture game data the parser tests load
+!tests/fixtures/eu5/game/in_game/common/building_categories/
+!tests/fixtures/eu5/game/in_game/common/building_types/
+!tests/fixtures/eu5/game/in_game/common/location_ranks/
+!tests/fixtures/eu5/game/in_game/common/pop_types/
+!tests/fixtures/eu5/game/in_game/common/prices/
+!tests/fixtures/eu5/game/in_game/common/production_methods/
+!tests/fixtures/eu5/game/in_game/common/topography/
+!tests/fixtures/eu5/game/in_game/common/vegetation/

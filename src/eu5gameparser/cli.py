@@ -189,12 +189,6 @@ def savegame(
     ] = DEFAULT_LOAD_ORDER_PATH,
     profile: Annotated[str, typer.Option(help="Data profile to parse.")] = "merged_default",
     output: Annotated[Path, typer.Option(help="Output directory.")] = Path("out/savegame"),
-    force_rakaly: Annotated[
-        bool,
-        typer.Option(
-            help="Force the optional Rakaly/pyeu5 fallback instead of native text parsing."
-        ),
-    ] = False,
 ) -> None:
     if ctx.invoked_subcommand is not None:
         return
@@ -204,7 +198,6 @@ def savegame(
         save_dir=save_dir,
         profile=profile,
         load_order_path=load_order,
-        force_rakaly=force_rakaly,
     )
     explorer_path = write_savegame_explorer_html(tables, output / "savegame_explorer.html")
     _print_header(profile, output)
@@ -251,10 +244,6 @@ def savegame_population_snapshot(
         list[str] | None,
         typer.Option("--column", "-c", help="Output column to include; repeat to customize."),
     ] = None,
-    force_rakaly: Annotated[
-        bool,
-        typer.Option(help="Force Rakaly/pyeu5 decoding instead of native text parsing."),
-    ] = False,
 ) -> None:
     frame = write_population_snapshot(
         output,
@@ -262,7 +251,6 @@ def savegame_population_snapshot(
         save_dir=save_dir,
         profile=profile,
         load_order_path=load_order,
-        force_rakaly=force_rakaly,
         columns=column,
     )
     metadata = frame.row(0, named=True) if not frame.is_empty() else {}
@@ -294,14 +282,6 @@ def savegame_ingest(
         float,
         typer.Option(help="Skip saves modified less than this many seconds ago."),
     ] = 10.0,
-    force_rakaly: Annotated[
-        bool,
-        typer.Option(help="Force Rakaly/pyeu5 decoding instead of native text parsing."),
-    ] = False,
-    extended: Annotated[
-        bool,
-        typer.Option(help="Include slower legacy parity tables such as countries and population."),
-    ] = False,
 ) -> None:
     result = ingest_savegame_dataset(
         output,
@@ -310,8 +290,6 @@ def savegame_ingest(
         load_order_path=load_order,
         workers=workers,
         min_file_age_seconds=min_file_age,
-        force_rakaly=force_rakaly,
-        include_extended=extended,
     )
     _print_header(profile, output)
     typer.echo("Savegame progression ingest")
@@ -348,14 +326,6 @@ def savegame_watch(
         float,
         typer.Option(help="Skip saves modified less than this many seconds ago."),
     ] = 0.0,
-    force_rakaly: Annotated[
-        bool,
-        typer.Option(help="Force Rakaly/pyeu5 decoding instead of native text parsing."),
-    ] = False,
-    extended: Annotated[
-        bool,
-        typer.Option(help="Include slower legacy parity tables such as countries and population."),
-    ] = False,
     max_cycles: Annotated[
         int | None,
         typer.Option(help="Stop after this many cycles. Intended for tests and smoke checks."),
@@ -387,8 +357,6 @@ def savegame_watch(
         workers=workers,
         interval_seconds=interval,
         min_file_age_seconds=min_file_age,
-        force_rakaly=force_rakaly,
-        include_extended=extended,
         max_cycles=max_cycles,
         on_cycle=print_cycle,
     )
@@ -439,14 +407,6 @@ def savegame_benchmark(
     profile: Annotated[str, typer.Option(help="Data profile to parse.")] = "merged_default",
     workers: Annotated[int, typer.Option(help="Parallel save parser workers.")] = 1,
     top_n: Annotated[int, typer.Option(help="Top entities to include in progression HTML.")] = 40,
-    force_rakaly: Annotated[
-        bool,
-        typer.Option(help="Force Rakaly/pyeu5 decoding instead of native text parsing."),
-    ] = False,
-    extended: Annotated[
-        bool,
-        typer.Option(help="Include slower legacy parity tables during benchmark ingestion."),
-    ] = False,
     profile_output: Annotated[
         Path | None,
         typer.Option(help="Optional cProfile text output path."),
@@ -460,8 +420,6 @@ def savegame_benchmark(
         load_order_path=load_order,
         workers=workers,
         top_n=top_n,
-        force_rakaly=force_rakaly,
-        include_extended=extended,
         profile_output=profile_output,
     )
     typer.echo(f"report: {result.report_path}")

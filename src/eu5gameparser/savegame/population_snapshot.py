@@ -101,7 +101,6 @@ def write_population_snapshot(
     save_dir: str | Path = DEFAULT_SAVE_GAMES_DIR,
     profile: str = "merged_default",
     load_order_path: str | Path = DEFAULT_LOAD_ORDER_PATH,
-    force_rakaly: bool = False,
     columns: Sequence[str] | None = None,
 ) -> pl.DataFrame:
     """Parse one save and atomically replace one population parquet."""
@@ -111,7 +110,6 @@ def write_population_snapshot(
         save_dir=save_dir,
         profile=profile,
         load_order_path=load_order_path,
-        force_rakaly=force_rakaly,
     )
     frame = population_snapshot_frame(tables, columns=columns)
     output_path = Path(output)

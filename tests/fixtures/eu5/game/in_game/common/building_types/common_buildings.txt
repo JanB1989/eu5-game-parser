@@ -1,0 +1,195 @@
+mason = {
+    max_levels = guild_max_level
+    pop_type = laborers
+    employment_size = 2
+    price = mason_price
+    category = basic_industry_category
+    icon = mason
+
+    possible_production_methods = {
+        shared_maintenance
+    }
+
+    unique_production_methods = {
+        stone_bricks = {
+            debug_max_profit = 99
+            stone = 0.4
+            produced = masonry
+            output = 0.5
+            category = guild_input
+        }
+        clay_bricks = {
+            clay = 0.25
+            produced = masonry
+            output = 0.4
+            category = guild_input
+        }
+    }
+
+    unique_production_methods = {
+        plain_finish = {
+            category = guild_input
+        }
+        stone_upkeep = {
+            stone = 0.5
+            category = guild_input
+        }
+        gem_inlay = {
+            gems = 0.1
+            produced = masonry
+            output = 0.1
+            category = guild_input
+        }
+        masonry_rework = {
+            masonry = 0.2
+            produced = masonry
+            output = 0.3
+            category = guild_input
+        }
+    }
+}
+
+bridge_infrastructure = {
+    max_levels = 1
+    pop_type = laborers
+    price = missing_price
+    category = infrastructure_category
+    location_potential = {
+        num_roads > 0
+    }
+    possible_production_methods = {
+        bridge_maintenance
+        missing_method
+    }
+}
+
+late_workshop = {
+    max_levels = 1
+    pop_type = laborers
+    price = non_gold_price
+    category = basic_industry_category
+
+    unique_production_methods = {
+        default_late_building_method = {
+            stone = 0.1
+            produced = late_goods
+            output = 1
+            category = guild_input
+        }
+        early_method_late_building = {
+            stone = 0.1
+            produced = late_goods
+            output = 2
+            category = guild_input
+        }
+    }
+}
+
+early_workshop = {
+    max_levels = 1
+    pop_type = laborers
+    category = basic_industry_category
+
+    unique_production_methods = {
+        late_method_early_building = {
+            stone = 0.1
+            produced = early_goods
+            output = 2
+            category = guild_input
+        }
+    }
+}
+
+tool_guild = {
+    max_levels = 1
+    pop_type = laborers
+    price = scripted_price
+    category = basic_industry_category
+
+    unique_production_methods = {
+        tool_guild_method = {
+            stone = 0.1
+            produced = tool_fixture
+            output = 1
+            category = guild_input
+        }
+    }
+}
+
+tool_workshop = {
+    max_levels = 1
+    pop_type = laborers
+    category = basic_industry_category
+    obsolete = tool_guild
+
+    unique_production_methods = {
+        tool_workshop_method = {
+            stone = 0.1
+            produced = tool_fixture
+            output = 2
+            category = guild_input
+        }
+    }
+}
+
+tool_foundry = {
+    max_levels = 1
+    pop_type = laborers
+    category = basic_industry_category
+    obsolete = tool_workshop
+
+    unique_production_methods = {
+        tool_foundry_method = {
+            stone = 0.1
+            produced = tool_fixture
+            output = 3
+            category = guild_input
+        }
+    }
+}
+
+tool_mill = {
+    max_levels = 1
+    pop_type = laborers
+    category = basic_industry_category
+    obsolete = tool_foundry
+
+    unique_production_methods = {
+        tool_mill_method = {
+            stone = 0.1
+            produced = tool_fixture
+            output = 4
+            category = guild_input
+        }
+    }
+}
+
+tool_market = {
+    max_levels = 1
+    pop_type = laborers
+    category = basic_industry_category
+
+    unique_production_methods = {
+        tool_market_method = {
+            stone = 0.1
+            produced = tool_fixture
+            output = 0.5
+            category = guild_input
+        }
+    }
+}
+
+regional_workshop = {
+    max_levels = 1
+    pop_type = laborers
+    category = basic_industry_category
+
+    unique_production_methods = {
+        regional_default_method = {
+            stone = 0.1
+            produced = regional_goods
+            output = 1
+            category = guild_input
+        }
+    }
+}

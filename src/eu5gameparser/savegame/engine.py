@@ -16,9 +16,10 @@ import json
 import os
 import shutil
 import subprocess
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 import polars as pl
 
@@ -53,6 +54,102 @@ class EngineError(RuntimeError):
     pass
 
 
+def _newest_source_mtime() -> float:
+    sources = [
+        ENGINE_DIR / "Cargo.toml",
+        ENGINE_DIR / "Cargo.lock",
+        *(ENGINE_DIR / "src").glob("*.rs"),
+    ]
+    return max((p.stat().st_mtime for p in sources if p.is_file()), default=0.0)
+
+
+def _cargo() -> str | None:
+    found = shutil.which("cargo")
+    if found:
+        return found
+    candidate = Path.home() / ".cargo" / "bin" / "cargo"
+    return str(candidate) if candidate.is_file() else None
+
+
+def ensure_built(*, windows: bool | None = None) -> None:
+    """Build the engine when its sources are newer than the binaries (no-op otherwise or without cargo)."""
+    cargo = _cargo()
+    if cargo is None or not ENGINE_DIR.is_dir():
+        return
+    newest = _newest_source_mtime()
+    env = {
+        **os.environ,
+        "PATH": f"{Path(cargo).parent}:{Path.home() / '.local' / 'bin'}:{os.environ.get('PATH', '')}",
+    }
+    if not LINUX_BINARY.is_file() or LINUX_BINARY.stat().st_mtime < newest:
+        subprocess.run(
+            [cargo, "build", "--release", "--quiet"], cwd=ENGINE_DIR, env=env, check=True
+        )
+    want_windows = _in_wsl() if windows is None else windows
+    if want_windows and (not WINDOWS_BINARY.is_file() or WINDOWS_BINARY.stat().st_mtime < newest):
+        if shutil.which("cargo-zigbuild", path=env["PATH"]):
+            subprocess.run(
+                [cargo, "zigbuild", "--release", "--quiet", "--target", "x86_64-pc-windows-gnu"],
+                cwd=ENGINE_DIR,
+                env=env,
+                check=True,
+            )
+
+
+@dataclass
+class EngineContext:
+    """Game data loaded once per run: parser data, hierarchy, catalogs and the engine's game-data JSON."""
+
+    eu5_data: Eu5Data
+    hierarchy: dict[str, dict[str, str | None]]
+    catalogs: tuple[pl.DataFrame, pl.DataFrame, pl.DataFrame]
+    game_data_path: Path
+
+    @classmethod
+    def load(
+        cls,
+        *,
+        profile: str,
+        load_order_path: str | Path,
+        work_dir: str | Path,
+        eu5_data: Eu5Data | None = None,
+    ) -> EngineContext:
+        from eu5gameparser.domain.eu5 import load_eu5_data
+        from eu5gameparser.savegame.hierarchy import load_location_hierarchy
+
+        eu5 = eu5_data or load_eu5_data(profile=profile, load_order_path=load_order_path)
+        try:
+            hierarchy = load_location_hierarchy(profile=profile, load_order_path=load_order_path)
+        except (OSError, KeyError, ValueError):
+            hierarchy = {}
+        try:
+            labels = NotebookLabelResolver.from_profile(
+                profile=profile, load_order_path=load_order_path
+            )
+        except (OSError, KeyError, ValueError):
+            labels = NotebookLabelResolver()
+        catalogs = (
+            ex._goods_catalog(eu5, labels),
+            ex._building_catalog(eu5, labels),
+            ex._production_method_catalog(eu5, labels),
+        )
+        game_data = write_game_data(eu5, hierarchy, Path(work_dir) / "game_data.json")
+        ensure_built()
+        return cls(eu5_data=eu5, hierarchy=hierarchy, catalogs=catalogs, game_data_path=game_data)
+
+    def extract(
+        self, saves: Iterable[str | Path], out_dir: str | Path, *, jobs: int = 4
+    ) -> list[EngineResult]:
+        return run_engine(saves, out_dir, game_data=self.game_data_path, jobs=jobs)
+
+    def assemble(self, result: EngineResult) -> ex.SavegameTables:
+        if not result.ok or result.out is None:
+            raise EngineError(f"{result.save}: {result.error}")
+        return assemble_engine_output(
+            result.out, self.eu5_data, catalogs=self.catalogs, save_path=result.save
+        )
+
+
 @dataclass(frozen=True)
 class EngineResult:
     save: Path
@@ -66,7 +163,9 @@ class EngineResult:
     raw: dict[str, Any]
 
 
-def write_game_data(eu5_data: Eu5Data, hierarchy: dict[str, dict[str, str | None]], path: str | Path) -> Path:
+def write_game_data(
+    eu5_data: Eu5Data, hierarchy: dict[str, dict[str, str | None]], path: str | Path
+) -> Path:
     """The game data the engine's derived tables need, as JSON (rows in parser order)."""
 
     def rows(frame: pl.DataFrame, columns: list[str]) -> list[dict[str, Any]]:
@@ -98,7 +197,9 @@ def _windows_drive_path(path: Path) -> bool:
 
 
 def _wslpath(path: Path) -> str:
-    return subprocess.run(["wslpath", "-w", str(path)], check=True, capture_output=True, text=True).stdout.strip()
+    return subprocess.run(
+        ["wslpath", "-w", str(path)], check=True, capture_output=True, text=True
+    ).stdout.strip()
 
 
 def _windows_tools_dir(saves: list[Path]) -> Path:
@@ -137,7 +238,9 @@ def engine_command(saves: list[Path]) -> tuple[list[str], bool]:
     ):
         return [str(_installed_windows_binary(saves))], True
     if not LINUX_BINARY.is_file():
-        raise EngineError(f"engine not built: {LINUX_BINARY} (cargo build --release in {ENGINE_DIR})")
+        raise EngineError(
+            f"engine not built: {LINUX_BINARY} (cargo build --release in {ENGINE_DIR})"
+        )
     return [str(LINUX_BINARY)], False
 
 
@@ -158,8 +261,15 @@ def run_engine(
         command, windows = engine_command(batch)
         convert = _wslpath if windows else str
         args = [
-            *command, "extract", "--out", convert(out), "--jobs", str(max(1, jobs)),
-            "--game-data", convert(Path(game_data)), *[convert(s) for s in batch],
+            *command,
+            "extract",
+            "--out",
+            convert(out),
+            "--jobs",
+            str(max(1, jobs)),
+            "--game-data",
+            convert(Path(game_data)),
+            *[convert(s) for s in batch],
         ]
         completed = subprocess.run(args, capture_output=True, text=True)
         by_name = {s.name: s for s in batch}
@@ -188,18 +298,32 @@ def run_engine(
         for save in batch:
             if save.name not in seen:
                 results.append(
-                    EngineResult(save, False, None, None, None, False,
-                                 f"engine exited {completed.returncode}: {completed.stderr.strip()[-500:]}", 0.0, {})
+                    EngineResult(
+                        save,
+                        False,
+                        None,
+                        None,
+                        None,
+                        False,
+                        f"engine exited {completed.returncode}: {completed.stderr.strip()[-500:]}",
+                        0.0,
+                        {},
+                    )
                 )
     return results
 
 
-def _countries(countries_raw: pl.DataFrame, subjects_raw: pl.DataFrame) -> dict[int, dict[str, Any]]:
+def _countries(
+    countries_raw: pl.DataFrame, subjects_raw: pl.DataFrame
+) -> dict[int, dict[str, Any]]:
     countries: dict[int, dict[str, Any]] = {}
     for row in countries_raw.iter_rows(named=True):
         countries[row.pop("country_id")] = row
     relationships = {
-        row["subject_id"]: {"overlord_country_id": row["overlord_country_id"], "subject_type": row["subject_type"]}
+        row["subject_id"]: {
+            "overlord_country_id": row["overlord_country_id"],
+            "subject_type": row["subject_type"],
+        }
         for row in subjects_raw.iter_rows(named=True)
     }
     merge_country_subject_relationships(countries, relationships)
@@ -224,7 +348,9 @@ def assemble_engine_output(
     if save_path is not None:
         metadata = metadata.with_columns(pl.lit(str(save_path)).alias("path"))
     market_goods = t["market_goods"]
-    categories = sorted(c for c in market_goods.columns if c.startswith(("supplied_", "demanded_", "taken_")))
+    categories = sorted(
+        c for c in market_goods.columns if c.startswith(("supplied_", "demanded_", "taken_"))
+    )
     if catalogs is None:
         labels = labels or NotebookLabelResolver()
         catalogs = (
@@ -248,7 +374,9 @@ def assemble_engine_output(
         rgo_flows=cast(t["rgo_flows"], ex._rgo_flow_schema()),
         production_method_good_flows=cast(t["production_method_good_flows"], ex._flow_schema()),
         production_method_population_flows=population_flows,
-        market_population_pools=ex._market_population_pool_table(markets, locations, population_flows),
+        market_population_pools=ex._market_population_pool_table(
+            markets, locations, population_flows
+        ),
         accounting_checks=cast(t["accounting_checks"], ex._accounting_schema()),
         countries=extended["countries"],
         population=extended["population"],

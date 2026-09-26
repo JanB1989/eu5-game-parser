@@ -1010,3 +1010,108 @@ impl AccountingRows {
         t
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::{HashMap, HashSet};
+
+    fn method(name: &str, output: f64) -> MethodRow {
+        MethodRow {
+            name: name.into(),
+            produced: Some("widgets".into()),
+            output: Some(output),
+            output_value: None,
+            input_goods: None,
+            input_amounts: None,
+        }
+    }
+
+    fn game(methods: Vec<MethodRow>) -> GameData {
+        GameData {
+            goods_meta: HashMap::new(),
+            default_prices: HashMap::new(),
+            known_methods: methods.iter().map(|m| m.name.clone()).collect::<HashSet<_>>(),
+            methods: methods.into_iter().map(|m| (m.name.clone(), m)).collect(),
+            pop_types: HashMap::from([("test_workshop".to_string(), Some("laborers".to_string()))]),
+            hierarchy: HashMap::new(),
+        }
+    }
+
+    fn population_for(methods: &[&str], outputs: &[f64], level: f64, employed: Option<f64>, price: f64) -> Table {
+        let game = game(methods.iter().zip(outputs).map(|(m, o)| method(m, *o)).collect());
+        let mut buildings = Table::new();
+        buildings.push("building_id", Column::Int(vec![Some(1)]));
+        buildings.push("building_type", Column::Str(vec![Some("test_workshop".into())]));
+        buildings.push("market_id", Column::Int(vec![Some(7)]));
+        buildings.push("level", Column::Float(vec![Some(level)]));
+        buildings.push("employed", Column::Float(vec![employed]));
+        buildings.push("employment", Column::Float(vec![None]));
+        let n = methods.len();
+        let mut active = Table::new();
+        active.push("building_id", Column::Int(vec![Some(1); n]));
+        active.push("building_type", Column::Str(vec![Some("test_workshop".into()); n]));
+        active.push("location_id", Column::Int(vec![Some(10); n]));
+        active.push("location_slug", Column::Str(vec![Some("test_location".into()); n]));
+        active.push("production_method", Column::Str(methods.iter().map(|m| Some(m.to_string())).collect()));
+        let mut goods = Table::new();
+        goods.push("market_id", Column::Int(vec![Some(7)]));
+        goods.push("good_id", Column::Str(vec![Some("widgets".into())]));
+        goods.push("price", Column::Float(vec![Some(price)]));
+        goods.push("default_price", Column::Float(vec![Some(1.0)]));
+        let mut locations = Table::new();
+        locations.push("location_id", Column::Int(vec![]));
+        locations.push("slug", Column::Str(vec![]));
+        locations.push("market_id", Column::Int(vec![]));
+        locations.push("raw_material", Column::Str(vec![]));
+        for pop_type in POP_TYPES {
+            locations.push(&format!("employed_{pop_type}"), Column::Float(vec![]));
+        }
+        population_flows(&game, &locations, &buildings, &active, &goods)
+    }
+
+    #[test]
+    fn population_flow_value_split_uses_one_third_two_thirds() {
+        let population = population_for(&["low_value", "high_value"], &[1.0, 2.0], 1.0, Some(1.0), 3.0);
+        let shares = population.floats("employment_share");
+        let laborers = population.floats("employed_laborers");
+        assert!((shares[0].unwrap() - 1.0 / 3.0).abs() < 1e-12);
+        assert!((shares[1].unwrap() - 2.0 / 3.0).abs() < 1e-12);
+        assert!((laborers[0].unwrap() - 1.0 / 3.0).abs() < 1e-12);
+        assert!((laborers[1].unwrap() - 2.0 / 3.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn building_employed_value_is_not_multiplied_by_level() {
+        let population = population_for(&["test_method"], &[1.0], 3.0, Some(2.0), 1.0);
+        assert_eq!(population.floats("employed_total")[0], Some(2.0));
+        assert_eq!(population.floats("employed_laborers")[0], Some(2.0));
+    }
+
+    #[test]
+    fn building_without_saved_employment_creates_no_population_flow() {
+        let population = population_for(&["test_method"], &[1.0], 3.0, None, 1.0);
+        assert_eq!(population.rows(), 0);
+    }
+
+    #[test]
+    fn market_food_normalizes_signed_save_food_flows() {
+        let mut markets = Table::new();
+        markets.push("market_id", Column::Int(vec![Some(1)]));
+        markets.push("center_location_id", Column::Int(vec![Some(1)]));
+        markets.push("market_center_slug", Column::Str(vec![Some("stockholm".into())]));
+        for (name, value) in [
+            ("food", 100.0), ("food_max", 120.0), ("price", 0.5), ("food_consumption", -10.0),
+            ("food_supply", -2.0), ("food_not_traded", -2.0), ("missing", 2.0), ("population", 42.0),
+            ("capacity", 5.0),
+        ] {
+            markets.push(name, Column::Float(vec![Some(value)]));
+        }
+        let food = market_food(&markets);
+        assert_eq!(food.floats("food_supply")[0], Some(8.0));
+        assert_eq!(food.floats("food_consumption")[0], Some(10.0));
+        assert_eq!(food.floats("food_balance")[0], Some(-2.0));
+        assert_eq!(food.floats("food_not_traded")[0], Some(-2.0));
+        assert!((food.floats("months_of_food")[0].unwrap() - 10.0).abs() < 1e-12);
+    }
+}

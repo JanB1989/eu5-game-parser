@@ -1,0 +1,23 @@
+nobles = {
+    color = pop_nobles
+    editor = 0.05
+    pop_food_consumption = 20
+    upper = yes
+    has_cap = yes
+    grow = yes
+}
+
+peasants = {
+    color = pop_peasants
+    pop_food_consumption = 1
+    grow = yes
+}
+
+laborers = {
+    color = pop_laborers
+    editor = 1
+    pop_food_consumption = 1
+    grow = yes
+    promotion_factor = 1.5
+    migration_factor = 0.1
+}

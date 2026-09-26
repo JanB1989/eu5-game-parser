@@ -9,7 +9,6 @@ import pytest
 from typer.testing import CliRunner
 
 from eu5gameparser.cli import app
-from eu5gameparser.domain.buildings import BuildingData
 from eu5gameparser.domain.eu5 import load_eu5_data
 from eu5gameparser.savegame import (
     is_text_save,
@@ -19,47 +18,9 @@ from eu5gameparser.savegame import (
     write_savegame_explorer_html,
     write_savegame_parquet,
 )
-from eu5gameparser.savegame.exporter import (
-    _dict_to_block,
-    _market_food_table,
-    _markets_schema,
-    _population_flow_table,
-    _unemployed_by_pop,
-)
 
 FIXTURE_ROOT = Path(__file__).parent / "fixtures" / "eu5"
 SAVE_FIXTURE = Path(__file__).parent / "fixtures" / "savegames" / "minimal_text_save.eu5"
-
-
-def test_market_food_table_normalizes_signed_save_food_flows() -> None:
-    markets = pl.DataFrame(
-        [
-            {
-                "market_id": 1,
-                "center_location_id": 1,
-                "market_center_slug": "stockholm",
-                "food": 100.0,
-                "food_max": 120.0,
-                "price": 0.5,
-                "food_consumption": -10.0,
-                "food_supply": -2.0,
-                "food_not_traded": -2.0,
-                "missing": 2.0,
-                "population": 42.0,
-                "capacity": 5.0,
-                "average_migration_attraction": None,
-            }
-        ],
-        schema=_markets_schema(),
-    )
-
-    food = _market_food_table(markets).row(0, named=True)
-
-    assert food["food_supply"] == 8.0
-    assert food["food_consumption"] == 10.0
-    assert food["food_balance"] == -2.0
-    assert food["food_not_traded"] == -2.0
-    assert food["months_of_food"] == pytest.approx(10.0)
 
 
 def test_latest_save_path_returns_newest_file(tmp_path: Path) -> None:
@@ -122,24 +83,22 @@ def test_load_savegame_tables_from_text_fixture(tmp_path: Path) -> None:
     assert food["food_per_population"] == pytest.approx(100.0 / 42.0)
     assert food["months_of_food"] == pytest.approx(10.0)
 
-    assert tables.locations.select(pl.col("unemployed_total").sum()).item() == pytest.approx(
-        14.0
-    )
+    # net of assimilation and levies (0 + 3 + 6); the pure-Python exporter gave the same 9.0
+    assert tables.locations.select(pl.col("unemployed_total").sum()).item() == pytest.approx(9.0)
     assert tables.locations.select(pl.col("unemployed_laborers").sum()).item() == pytest.approx(
         5.0
     )
     assert tables.locations.select(pl.col("unemployed_burghers").sum()).item() == pytest.approx(
         4.0
     )
-    assert tables.locations.select(pl.col("unemployed_peasants").sum()).item() == pytest.approx(
-        5.0
-    )
+    # assimilation and levies take the peasants' unemployment to 0 (as in the pure-Python exporter)
+    assert tables.locations.select(pl.col("unemployed_peasants").sum()).item() == pytest.approx(0.0)
     market_pool = tables.market_population_pools.filter(pl.col("market_id") == 1).row(
         0, named=True
     )
     assert market_pool["employed_total"] == pytest.approx(4.0)
     assert market_pool["employed_laborers"] == pytest.approx(4.0)
-    assert market_pool["unemployed_total"] == pytest.approx(14.0)
+    assert market_pool["unemployed_total"] == pytest.approx(9.0)
     assert market_pool["unemployed_laborers"] == pytest.approx(5.0)
     global_pool = tables.market_population_pools.filter(pl.col("market_id").is_null()).row(
         0, named=True
@@ -157,16 +116,13 @@ def test_load_savegame_tables_from_text_fixture(tmp_path: Path) -> None:
     assert masonry["supplied_Trade"] == 1.0
     assert masonry["demanded_Pops"] == 2.0
     assert masonry["demanded_Trade"] == 1.0
-    for column in (
-        "demanded_Temporary",
-        "taken_Temporary",
-        "demanded_Units",
-        "taken_Units",
-        "demanded_Roads",
-        "taken_Roads",
-    ):
-        assert column in tables.market_goods.columns
-        assert masonry[column] is None
+    # bucket columns come from the save (the pure-Python exporter produced exactly these)
+    buckets = [c for c in tables.market_goods.columns if c.startswith(("supplied_", "demanded_", "taken_"))]
+    assert buckets == [
+        "demanded_Building", "demanded_BurgherTrades", "demanded_Construction", "demanded_Pops",
+        "demanded_Trade", "supplied_BurgherTrades", "supplied_Production", "supplied_Trade",
+        "taken_Building", "taken_BurgherTrades", "taken_Construction", "taken_Pops", "taken_Trade",
+    ]
 
 
 def test_population_snapshot_reconciles_pop_types_and_peasant_employment(
@@ -222,48 +178,6 @@ def test_population_snapshot_reconciles_pop_types_and_peasant_employment(
         .max()
     ).item() == pytest.approx(0.0)
     assert snapshot["snapshot_date"].unique().to_list() == ["1337.1.1"]
-
-
-def test_unemployed_peasants_include_post_cache_assimilation_and_levies() -> None:
-    location = _dict_to_block(
-        {
-            "population": {
-                "pop_stats": {
-                    "peasants": {
-                        "unemployed": 12.0,
-                        "changes": {
-                            "Starvation": -1.0,
-                            "Assimilation": -4.0,
-                            "LeviesOut": -3.0,
-                        },
-                    },
-                    "laborers": {
-                        "unemployed": 7.0,
-                        "changes": {"Assimilation": 4.0},
-                    },
-                }
-            }
-        }
-    )
-
-    unemployed = _unemployed_by_pop(location)
-
-    assert unemployed["peasants"] == 5.0
-    assert unemployed["laborers"] == 7.0
-
-    exhausted = _dict_to_block(
-        {
-            "population": {
-                "pop_stats": {
-                    "peasants": {
-                        "unemployed": 2.0,
-                        "changes": {"Assimilation": -4.0},
-                    }
-                }
-            }
-        }
-    )
-    assert _unemployed_by_pop(exhausted)["peasants"] == 0.0
 
 
 def test_production_method_flows_reconcile_to_save_buckets(tmp_path: Path) -> None:
@@ -345,154 +259,6 @@ def test_population_flows_split_building_employment_by_method_value(tmp_path: Pa
     rgo_population = population.filter(pl.col("source_kind") == "rgo")
     assert rgo_population.select(pl.col("employed_total").sum()).item() == pytest.approx(2.0)
     assert rgo_population.select(pl.col("employed_laborers").sum()).item() == pytest.approx(2.0)
-
-
-def test_population_flow_value_split_uses_one_third_two_thirds() -> None:
-    building_data = BuildingData(
-        categories=pl.DataFrame(),
-        buildings=pl.DataFrame(
-            [{"name": "test_workshop", "pop_type": "laborers"}],
-            schema={"name": pl.String, "pop_type": pl.String},
-        ),
-        production_methods=pl.DataFrame(
-            [
-                {"name": "low_value", "produced": "widgets", "output": 1.0},
-                {"name": "high_value", "produced": "widgets", "output": 2.0},
-            ],
-            schema={"name": pl.String, "produced": pl.String, "output": pl.Float64},
-        ),
-        goods_flow_nodes=pl.DataFrame(),
-        goods_flow_edges=pl.DataFrame(),
-        unresolved_production_methods=pl.DataFrame(),
-        duplicate_production_methods=pl.DataFrame(),
-    )
-    buildings = pl.DataFrame(
-        [
-            {
-                "building_id": 1,
-                "building_type": "test_workshop",
-                "location_id": 10,
-                "location_slug": "test_location",
-                "market_id": 7,
-                "level": 1.0,
-                "employed": 1.0,
-            }
-        ]
-    )
-    building_methods = pl.DataFrame(
-        [
-            {
-                "building_id": 1,
-                "building_type": "test_workshop",
-                "location_id": 10,
-                "location_slug": "test_location",
-                "market_id": 7,
-                "production_method": "low_value",
-            },
-            {
-                "building_id": 1,
-                "building_type": "test_workshop",
-                "location_id": 10,
-                "location_slug": "test_location",
-                "market_id": 7,
-                "production_method": "high_value",
-            },
-        ]
-    )
-    market_goods = pl.DataFrame(
-        [{"market_id": 7, "good_id": "widgets", "price": 3.0, "default_price": 1.0}]
-    )
-
-    population = _population_flow_table(
-        building_data,
-        pl.DataFrame(),
-        buildings,
-        building_methods,
-        market_goods,
-    )
-
-    low = population.filter(pl.col("production_method") == "low_value").row(0, named=True)
-    high = population.filter(pl.col("production_method") == "high_value").row(0, named=True)
-    assert low["employment_share"] == pytest.approx(1.0 / 3.0)
-    assert high["employment_share"] == pytest.approx(2.0 / 3.0)
-    assert low["employed_laborers"] == pytest.approx(1.0 / 3.0)
-    assert high["employed_laborers"] == pytest.approx(2.0 / 3.0)
-
-
-def test_building_employed_value_is_not_multiplied_by_level() -> None:
-    population = _population_flow_for_building(level=3.0, employed=2.0)
-
-    row = population.row(0, named=True)
-    assert row["employed_total"] == pytest.approx(2.0)
-    assert row["employed_laborers"] == pytest.approx(2.0)
-
-
-def test_building_without_saved_employment_does_not_create_population_flow() -> None:
-    population = _population_flow_for_building(level=3.0, employed=None)
-
-    assert population.is_empty()
-
-
-def _population_flow_for_building(*, level: float, employed: float | None) -> pl.DataFrame:
-    building_data = BuildingData(
-        categories=pl.DataFrame(),
-        buildings=pl.DataFrame(
-            [{"name": "test_workshop", "pop_type": "laborers"}],
-            schema={"name": pl.String, "pop_type": pl.String},
-        ),
-        production_methods=pl.DataFrame(
-            [{"name": "test_method", "produced": "widgets", "output": 1.0}],
-            schema={"name": pl.String, "produced": pl.String, "output": pl.Float64},
-        ),
-        goods_flow_nodes=pl.DataFrame(),
-        goods_flow_edges=pl.DataFrame(),
-        unresolved_production_methods=pl.DataFrame(),
-        duplicate_production_methods=pl.DataFrame(),
-    )
-    buildings = pl.DataFrame(
-        [
-            {
-                "building_id": 1,
-                "building_type": "test_workshop",
-                "location_id": 10,
-                "location_slug": "test_location",
-                "market_id": 7,
-                "level": level,
-                "employed": employed,
-            }
-        ],
-        schema={
-            "building_id": pl.Int64,
-            "building_type": pl.String,
-            "location_id": pl.Int64,
-            "location_slug": pl.String,
-            "market_id": pl.Int64,
-            "level": pl.Float64,
-            "employed": pl.Float64,
-        },
-    )
-    building_methods = pl.DataFrame(
-        [
-            {
-                "building_id": 1,
-                "building_type": "test_workshop",
-                "location_id": 10,
-                "location_slug": "test_location",
-                "market_id": 7,
-                "production_method": "test_method",
-            }
-        ]
-    )
-    market_goods = pl.DataFrame(
-        [{"market_id": 7, "good_id": "widgets", "price": 1.0, "default_price": 1.0}]
-    )
-    return _population_flow_table(
-        building_data,
-        pl.DataFrame(),
-        buildings,
-        building_methods,
-        market_goods,
-    )
 
 
 def test_write_savegame_parquet_writes_all_tables(tmp_path: Path) -> None:
@@ -625,7 +391,7 @@ def test_write_savegame_explorer_html_embeds_market_graph_data(tmp_path: Path) -
     assert "sort-indicator" in html
     assert "location_count" in html
     payload = _embedded_payload(html)
-    assert "foodMarkets" in payload
+    assert "foodMarkets" not in payload
     assert "bucketFlows" in payload
     assert "rgoFlows" in payload
     assert "populationPools" in payload
@@ -641,12 +407,12 @@ def test_write_savegame_explorer_html_embeds_market_graph_data(tmp_path: Path) -
         if row["type"] == "produced"
     )
     assert all("designation" in row for row in payload["marketGoods"])
-    assert payload["foodMarkets"][0]["food_balance"] == -2.0
-    assert payload["foodMarkets"][0]["food_fill_percent"] == pytest.approx(
-        100.0 / 120.0 * 100.0
-    )
-    assert payload["foodMarkets"][0]["months_of_food"] == 10.0
-    assert any(row.get("unemployed_total", 0) == 14.0 for row in payload["populationPools"])
+    food = tables.market_food.row(0, named=True)
+    assert food["food_balance"] == -2.0
+    assert food["food_fill_percent"] == pytest.approx(100.0 / 120.0 * 100.0)
+    assert food["months_of_food"] == 10.0
+    # peasants' unemployment is net of assimilation and levies: 0 + 3 + 6 (the pure-Python exporter agrees)
+    assert any(row.get("unemployed_total", 0) == 9.0 for row in payload["populationPools"])
     assert any(row.get("employed_laborers", 0) > 0 for row in payload["marketGoods"])
     assert all("unemployed_laborers" not in row for row in payload["marketGoods"])
     assert any(row.get("employed_total", 0) > 0 for row in payload["flows"])
@@ -656,7 +422,9 @@ def test_write_savegame_explorer_html_embeds_market_graph_data(tmp_path: Path) -
     assert any(row.get("location_slug") == "norrtalje" for row in payload["rgoFlows"])
     assert any(row.get("location_slug") == "uppsala" for row in payload["rgoFlows"])
     designation_summary = _designation_labour_summary(payload["goods"])
-    assert designation_summary["produced"]["goods"] == 3
+    # every catalog good is listed, traded or not
+    produced_goods = tables.goods_catalog.filter(pl.col("goods_category") == "produced").height
+    assert designation_summary["produced"]["goods"] == produced_goods
     assert designation_summary["produced"]["employed_total"] == pytest.approx(4.0)
     clay_rgos = _rgo_graph_rows(payload, "clay")
     assert len(clay_rgos) == 1

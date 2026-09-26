@@ -6,8 +6,6 @@ from eu5gameparser.savegame import population_snapshot_frame
 from eu5gameparser.savegame.exporter import (
     POP_TYPES,
     SavegameTables,
-    _dict_to_block,
-    _unemployed_by_pop,
 )
 
 
@@ -39,44 +37,3 @@ def test_population_snapshot_reconciles_peasant_employment() -> None:
     assert "reported_unemployed_peasants" not in snapshot.columns
     assert "rgo_employed_peasants" not in snapshot.columns
 
-
-def test_unemployed_peasants_include_post_cache_assimilation_and_levies() -> None:
-    location = _dict_to_block(
-        {
-            "population": {
-                "pop_stats": {
-                    "peasants": {
-                        "unemployed": 12.0,
-                        "changes": {
-                            "Starvation": -1.0,
-                            "Assimilation": -4.0,
-                            "LeviesOut": -3.0,
-                        },
-                    },
-                    "laborers": {
-                        "unemployed": 7.0,
-                        "changes": {"Assimilation": 4.0},
-                    },
-                }
-            }
-        }
-    )
-
-    unemployed = _unemployed_by_pop(location)
-
-    assert unemployed["peasants"] == 5.0
-    assert unemployed["laborers"] == 7.0
-
-    exhausted = _dict_to_block(
-        {
-            "population": {
-                "pop_stats": {
-                    "peasants": {
-                        "unemployed": 2.0,
-                        "changes": {"Assimilation": -4.0},
-                    }
-                }
-            }
-        }
-    )
-    assert _unemployed_by_pop(exhausted)["peasants"] == 0.0

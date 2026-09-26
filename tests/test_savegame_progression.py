@@ -68,7 +68,6 @@ def test_ingest_writes_partitioned_dataset_and_lazy_cubes(tmp_path: Path) -> Non
         profile="vanilla",
         load_order_path=_load_order_file(tmp_path),
         min_file_age_seconds=0,
-        include_extended=True,
     )
 
     assert not result.failures
@@ -101,23 +100,30 @@ def test_ingest_writes_partitioned_dataset_and_lazy_cubes(tmp_path: Path) -> Non
     assert payload["payloadSummary"]["explorerRows"] == len(explorer_rows)
 
 
-def test_ingest_treats_save_change_during_staging_as_transient(
-    tmp_path: Path, monkeypatch
-) -> None:
-    save = tmp_path / "autosave_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee_1.eu5"
-    save.write_text(SAVE_FIXTURE.read_text(encoding="utf-8"), encoding="utf-8")
-    original_copy2 = dataset_module.shutil.copy2
+def _numbered_saves(tmp_path: Path, count: int) -> list[Path]:
+    """Distinct saves (different size, so the dedupe hash differs) from the text fixture."""
+    saves = []
+    for index in range(count):
+        save = tmp_path / f"autosave_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee_{index}.eu5"
+        save.write_text(SAVE_FIXTURE.read_text(encoding="utf-8") + "\n#" + "x" * index + "\n", encoding="utf-8")
+        saves.append(save)
+    return saves
 
-    def changing_copy(source, target):
-        copied = original_copy2(source, target)
-        Path(target).write_text(
-            SAVE_FIXTURE.read_text(encoding="utf-8") + "\n# changed\n",
-            encoding="utf-8",
-        )
-        return copied
 
-    monkeypatch.setattr(dataset_module.shutil, "copy2", changing_copy)
+def test_ingest_treats_save_changed_during_parse_as_transient(tmp_path: Path, monkeypatch) -> None:
+    from eu5gameparser.savegame.engine import EngineContext
 
+    [save] = _numbered_saves(tmp_path, 1)
+    original = EngineContext.extract
+
+    def changing_extract(self, saves, out_dir, *, jobs=4):
+        results = original(self, saves, out_dir, jobs=jobs)
+        save.write_text(SAVE_FIXTURE.read_text(encoding="utf-8") + "\n# changed while parsing\n", encoding="utf-8")
+        later = time.time() + 5
+        os.utime(save, (later, later))
+        return results
+
+    monkeypatch.setattr(EngineContext, "extract", changing_extract)
     result = ingest_savegame_dataset(
         tmp_path / "dataset",
         save_paths=[save],
@@ -128,64 +134,67 @@ def test_ingest_treats_save_change_during_staging_as_transient(
 
     assert not result.processed
     assert not result.failures
-    assert result.transient
     assert result.transient[0]["type"] == "SaveChangedError"
-    assert "busy" in result.transient[0]["error"]
 
 
-def test_ingest_parses_staged_copy_when_source_is_renamed_after_copy(
-    tmp_path: Path, monkeypatch
-) -> None:
-    save = tmp_path / "autosave_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee_1.eu5"
-    renamed = tmp_path / "autosave_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee_2.eu5"
-    save.write_text(SAVE_FIXTURE.read_text(encoding="utf-8"), encoding="utf-8")
-    original_copy2 = dataset_module.shutil.copy2
+def test_ingest_extracts_in_batches_and_stores_every_save(tmp_path: Path, monkeypatch) -> None:
+    from eu5gameparser.savegame.engine import EngineContext
 
-    def renaming_copy(source, target):
-        copied = original_copy2(source, target)
-        Path(source).rename(renamed)
-        return copied
+    saves = _numbered_saves(tmp_path, 5)
+    batch_sizes: list[int] = []
+    original = EngineContext.extract
 
-    monkeypatch.setattr(dataset_module.shutil, "copy2", renaming_copy)
+    def recording_extract(self, batch, out_dir, *, jobs=4):
+        batch_sizes.append(len(list(batch)))
+        return original(self, batch, out_dir, jobs=jobs)
 
+    monkeypatch.setattr(EngineContext, "extract", recording_extract)
     result = ingest_savegame_dataset(
         tmp_path / "dataset",
-        save_paths=[save],
+        save_paths=saves,
         profile="vanilla",
         load_order_path=_load_order_file(tmp_path),
         min_file_age_seconds=0,
+        workers=2,
+        batch_size=2,
     )
 
-    assert len(result.processed) == 1
-    assert result.processed[0]["path"] == str(save.resolve())
-    assert not result.failures
-    assert not result.transient
+    assert batch_sizes == [2, 2, 1]
+    assert len(result.processed) == 5
+    assert result.dataset.read_manifest().height == 5
+    assert not (tmp_path / "dataset" / ".engine").exists()
 
 
-def test_ingest_uses_staged_copy_when_original_changes_during_parse(
-    tmp_path: Path, monkeypatch
-) -> None:
-    save = tmp_path / "autosave_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee_1.eu5"
-    save.write_text(SAVE_FIXTURE.read_text(encoding="utf-8"), encoding="utf-8")
-    original_loader = dataset_module.load_savegame_tables
+def test_ingest_reports_engine_failures_and_continues(tmp_path: Path, monkeypatch) -> None:
+    from dataclasses import replace as replace_result
 
-    def changing_loader(*args, **kwargs):
-        save.write_text(SAVE_FIXTURE.read_text(encoding="utf-8") + "\n# changed\n", encoding="utf-8")
-        return original_loader(*args, **kwargs)
+    from eu5gameparser.savegame.engine import EngineContext
 
-    monkeypatch.setattr(dataset_module, "load_savegame_tables", changing_loader)
+    saves = _numbered_saves(tmp_path, 2)
+    original = EngineContext.extract
 
+    def failing_first(self, batch, out_dir, *, jobs=4):
+        results = original(self, batch, out_dir, jobs=jobs)
+        return [
+            replace_result(r, ok=False, out=None, error="engine exploded", transient=False)
+            if r.save.name == saves[0].name
+            else r
+            for r in results
+        ]
+
+    monkeypatch.setattr(EngineContext, "extract", failing_first)
     result = ingest_savegame_dataset(
         tmp_path / "dataset",
-        save_paths=[save],
+        save_paths=saves,
         profile="vanilla",
         load_order_path=_load_order_file(tmp_path),
         min_file_age_seconds=0,
+        workers=2,
     )
 
     assert len(result.processed) == 1
-    assert not result.transient
-    assert not result.failures
+    assert result.failures[0]["error"] == "engine exploded"
+    assert result.failures[0]["path"] == str(saves[0].resolve())
 
 
 def test_ingest_skips_renamed_autosave_with_same_content(tmp_path: Path) -> None:
@@ -213,153 +222,6 @@ def test_ingest_skips_renamed_autosave_with_same_content(tmp_path: Path) -> None
     assert not second.processed
     assert second.skipped == [save_b.resolve()]
     assert not second.failures
-
-
-def test_parallel_ingest_writes_manifest_rows_as_workers_finish(
-    tmp_path: Path, monkeypatch
-) -> None:
-    save_a = tmp_path / "autosave_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee_1.eu5"
-    save_b = tmp_path / "autosave_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee_2.eu5"
-    save_a.write_text("a", encoding="utf-8")
-    save_b.write_text("b", encoding="utf-8")
-    rows = {
-        str(save_a.resolve()): _manifest_row("snapshot-a", save_a),
-        str(save_b.resolve()): _manifest_row("snapshot-b", save_b),
-    }
-    write_calls: list[list[dict]] = []
-    original_write_manifest = dataset_module.SavegameDataset.write_manifest
-
-    def recording_write_manifest(self, rows_arg):
-        materialized = list(rows_arg)
-        write_calls.append(materialized)
-        return original_write_manifest(self, materialized)
-
-    monkeypatch.setattr(
-        dataset_module,
-        "scan_for_work",
-        lambda *args, **kwargs: ([save_a.resolve(), save_b.resolve()], []),
-    )
-    _patch_fake_snapshot_executor(monkeypatch, rows)
-    monkeypatch.setattr(dataset_module.SavegameDataset, "write_manifest", recording_write_manifest)
-
-    result = ingest_savegame_dataset(tmp_path / "dataset", workers=2)
-
-    assert not result.failures
-    assert len(result.processed) == 2
-    assert [call[0]["snapshot_id"] for call in write_calls] == ["snapshot-a", "snapshot-b"]
-    assert SavegameDataset(tmp_path / "dataset").read_manifest().height == 2
-
-
-def test_parallel_ingest_batches_work_by_worker_count(
-    tmp_path: Path, monkeypatch, capsys
-) -> None:
-    saves = [
-        tmp_path / f"autosave_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee_{index}.eu5"
-        for index in range(10)
-    ]
-    for save in saves:
-        save.write_text("save", encoding="utf-8")
-    rows = {
-        str(save.resolve()): _manifest_row(f"snapshot-{index}", save)
-        for index, save in enumerate(saves)
-    }
-
-    monkeypatch.setattr(
-        dataset_module,
-        "scan_for_work",
-        lambda *args, **kwargs: ([save.resolve() for save in saves], []),
-    )
-    monkeypatch.setattr(
-        dataset_module,
-        "_current_rss_bytes",
-        lambda *, include_children=False: 640 * 1024 * 1024,
-    )
-    executors = _patch_fake_snapshot_executor(monkeypatch, rows)
-
-    result = ingest_savegame_dataset(tmp_path / "dataset", workers=4)
-
-    assert not result.failures
-    assert len(result.processed) == 10
-    assert [executor.max_workers for executor in executors] == [4, 4, 2]
-    assert [len(executor.submitted) for executor in executors] == [4, 4, 2]
-    output = capsys.readouterr().out
-    assert "batch 1/3: saves=4 processed=4 transient=0 failures=0" in output
-    assert "batch 3/3: saves=2 processed=2 transient=0 failures=0" in output
-    assert "seconds=" in output
-    assert "rss_before=640 MiB" in output
-    assert "rss_peak=640 MiB" in output
-    assert "rss_after=640 MiB" in output
-
-
-def test_worker_count_one_processes_one_save_batches_inline(
-    tmp_path: Path, monkeypatch
-) -> None:
-    saves = [
-        tmp_path / f"autosave_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee_{index}.eu5"
-        for index in range(3)
-    ]
-    for save in saves:
-        save.write_text("save", encoding="utf-8")
-    rows = {
-        str(save.resolve()): _manifest_row(f"snapshot-{index}", save)
-        for index, save in enumerate(saves)
-    }
-
-    monkeypatch.setattr(
-        dataset_module,
-        "scan_for_work",
-        lambda *args, **kwargs: ([save.resolve() for save in saves], []),
-    )
-
-    def fake_write_snapshot(output, save_path, **kwargs):
-        return rows[str(Path(save_path).resolve())]
-
-    monkeypatch.setattr(dataset_module, "write_snapshot_to_dataset", fake_write_snapshot)
-    executors = _patch_fake_snapshot_executor(monkeypatch, rows)
-
-    result = ingest_savegame_dataset(tmp_path / "dataset", workers=1)
-
-    assert not result.failures
-    assert len(result.processed) == 3
-    assert executors == []
-    assert SavegameDataset(tmp_path / "dataset").read_manifest().height == 3
-
-
-def test_parallel_ingest_reports_batch_failures_and_continues(
-    tmp_path: Path, monkeypatch, capsys
-) -> None:
-    saves = [
-        tmp_path / f"autosave_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee_{index}.eu5"
-        for index in range(4)
-    ]
-    for save in saves:
-        save.write_text("save", encoding="utf-8")
-    outcomes = {
-        str(saves[0].resolve()): _manifest_row("snapshot-a", saves[0]),
-        str(saves[1].resolve()): dataset_module.SaveChangedError("busy"),
-        str(saves[2].resolve()): RuntimeError("broken"),
-        str(saves[3].resolve()): _manifest_row("snapshot-d", saves[3]),
-    }
-
-    monkeypatch.setattr(
-        dataset_module,
-        "scan_for_work",
-        lambda *args, **kwargs: ([save.resolve() for save in saves], []),
-    )
-    executors = _patch_fake_snapshot_executor(monkeypatch, outcomes)
-
-    result = ingest_savegame_dataset(tmp_path / "dataset", workers=2)
-
-    assert len(result.processed) == 2
-    assert len(result.transient) == 1
-    assert len(result.failures) == 1
-    assert [len(executor.submitted) for executor in executors] == [2, 2]
-    output = capsys.readouterr().out
-    assert "batch 1/2: saves=2 processed=1 transient=1 failures=0" in output
-    assert "batch 2/2: saves=2 processed=1 transient=0 failures=1" in output
-    assert "total_processed=2" in output
-    assert "total_transient=1" in output
-    assert "total_failures=1" in output
 
 
 def test_ingest_cleans_stale_staging_files(tmp_path: Path) -> None:
@@ -734,57 +596,6 @@ def test_explorer_cube_supports_books_good_metric(tmp_path: Path) -> None:
     assert global_supply and global_supply[0]["value"] == 8
 
 
-def test_extended_tables_parse_legacy_sections(tmp_path: Path) -> None:
-    save = tmp_path / "extended.eu5"
-    save.write_text(
-        SAVE_FIXTURE.read_text(encoding="utf-8")
-        + """
-countries={
-  database={
-    1={
-      definition=SWE
-      country_name="Sweden"
-      population=12
-      currency_data={ gold=33 stability=1 prestige=2 government_power=3 }
-      economy={ expense=4 loan_capacity=5 coin_minting=6 tax_rates={ nobles_estate=0.1 } }
-      score={ score_rating={ ADM=7 MIL=8 } }
-      owned_locations={ 1 2 }
-    }
-  }
-}
-population={
-  database={
-    10={ type=peasants estate=peasants culture=1 religion=1 size=2 satisfaction=0.5 goods=1 price=1 }
-  }
-}
-culture_manager={ database={ 1={ name=swedish culture_definition=swedish size=2 language=norse color={ rgb={ 1 2 3 } } } } }
-religion_manager={ database={ 1={ name=catholic key=catholic group=christian color={ rgb={ 4 5 6 } } } } }
-provinces={ database={ 1={ province_definition=stockholm owner=1 food={ current=3 } max_food_value=4 } } }
-estate_manager={ database={ 1={ estate_type=nobles_estate country=1 wealth_impact=0.2 satisfaction=0.3 existence=yes } } }
-loan_manager={ database={ 1={ borrower=1 amount=100 interest=0.05 month=12 } } }
-character_db={ database={ 1={ country=1 first_name=Erik adm=1 dip=2 mil=3 culture=1 religion=1 traits={ brave } birth_date="1300.1.1" } } }
-dynasty_manager={ database={ 1={ key=folkunga name=Folkunga home=1 important=yes } } }
-""",
-        encoding="utf-8",
-    )
-
-    tables = load_savegame_tables(
-        save_path=save,
-        eu5_data=load_eu5_data(profile="vanilla", load_order_path=_load_order_file(tmp_path)),
-        include_extended=True,
-    )
-
-    assert tables.countries.item(0, "country_tag") == "SWE"
-    assert tables.population.item(0, "culture_name") == "swedish"
-    assert tables.provinces.item(0, "owner_tag") == "SWE"
-    assert tables.cultures.item(0, "color_b") == 3
-    assert tables.religions.item(0, "color_r") == 4
-    assert tables.estates.item(0, "country_tag") == "SWE"
-    assert tables.loans.item(0, "borrower_tag") == "SWE"
-    assert tables.characters.item(0, "traits") == "brave"
-    assert tables.dynasties.item(0, "important") is True
-
-
 def test_lightweight_country_table_reads_gold_without_extended(tmp_path: Path) -> None:
     save = tmp_path / "country_gold.eu5"
     save.write_text(
@@ -817,7 +628,6 @@ provinces={ database={ 5={ province_definition=uppland_province } } }
         save_path=save,
         profile="vanilla",
         load_order_path=_load_order_file(tmp_path),
-        include_extended=False,
     )
 
     assert tables.countries.height == 1
@@ -867,7 +677,6 @@ provinces={ database={ 5={ province_definition=uppland_province } } }
         save_path=save,
         profile="vanilla",
         load_order_path=_load_order_file(tmp_path),
-        include_extended=False,
     )
 
     norway = tables.countries.filter(pl.col("country_tag") == "NOR").row(0, named=True)

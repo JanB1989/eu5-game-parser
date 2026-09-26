@@ -1,0 +1,5 @@
+﻿woods = {
+	location_modifier = {
+		free_building_levels = -3
+	}
+}

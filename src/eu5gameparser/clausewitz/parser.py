@@ -5,7 +5,6 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 
-from eu5gameparser import _native
 from eu5gameparser.clausewitz.syntax import CDocument, CEntry, CList, Scalar, SourceLocation, Value
 from eu5gameparser.clausewitz.tokenizer import Token, iter_tokens
 
@@ -133,8 +132,6 @@ def parse_value_text(
     source_locations: bool = True,
 ) -> Value:
     parsed_path = Path(path) if path is not None else None
-    if not source_locations and _native.native is not None:
-        return _native.native.parse_value_text(text, str(parsed_path) if parsed_path is not None else None)
     parser = _Parser(
         iter_tokens(text, parsed_path),
         parsed_path,

@@ -1,0 +1,23 @@
+mason_price = {
+    gold = 100
+}
+
+scripted_price = {
+    gold = test_scripted_building_price
+}
+
+p_building_age_1_traditions = {
+    gold = build_price_age_of_tradition
+}
+
+p_building_age_2_renaissance = {
+    gold = build_price_age_of_renaissance
+}
+
+p_building_age_3_discovery = {
+    gold = build_price_age_of_discovery
+}
+
+non_gold_price = {
+    stone = 5
+}
