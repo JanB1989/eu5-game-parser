@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +18,7 @@ from eu5gameparser.savegame.extended import (
     extended_tables_from_root,
 )
 from eu5gameparser.savegame.hierarchy import load_location_hierarchy
+from eu5gameparser.savegame.notebook_labels import NotebookLabelResolver
 from eu5gameparser.savegame.references import (
     CountryMetadataValue,
     REFERENCE_TARGET_SECTIONS,
@@ -73,6 +74,11 @@ class SavegameTables:
     loans: pl.DataFrame
     characters: pl.DataFrame
     dynasties: pl.DataFrame
+    # Parser reference catalogs: every good, building and production method of the loaded profile with its
+    # in-game name, so reports list what the game has, not only what the save's markets happen to trade.
+    goods_catalog: pl.DataFrame = field(default_factory=pl.DataFrame)
+    building_catalog: pl.DataFrame = field(default_factory=pl.DataFrame)
+    production_method_catalog: pl.DataFrame = field(default_factory=pl.DataFrame)
 
     def as_dict(self) -> dict[str, pl.DataFrame]:
         return {
@@ -98,6 +104,9 @@ class SavegameTables:
             "loans": self.loans,
             "characters": self.characters,
             "dynasties": self.dynasties,
+            "goods_catalog": self.goods_catalog,
+            "building_catalog": self.building_catalog,
+            "production_method_catalog": self.production_method_catalog,
         }
 
 
@@ -171,12 +180,14 @@ def load_savegame_tables(
 
     eu5_data = eu5_data or load_eu5_data(profile=profile, load_order_path=load_order_path)
     location_hierarchy = load_location_hierarchy(profile=profile, load_order_path=load_order_path)
+    labels = NotebookLabelResolver.from_profile(profile=profile, load_order_path=load_order_path)
     return _tables_from_root(
         resolved_save,
         root,
         eu5_data,
         include_extended=include_extended,
         location_hierarchy=location_hierarchy,
+        labels=labels,
     )
 
 
@@ -361,7 +372,9 @@ def _tables_from_root(
     *,
     include_extended: bool = False,
     location_hierarchy: dict[str, dict[str, str | None]] | None = None,
+    labels: NotebookLabelResolver | None = None,
 ) -> SavegameTables:
+    labels = labels or NotebookLabelResolver()
     metadata = _metadata_row(path, root.get("metadata"))
     location_slugs = _location_slugs(root.get("metadata"))
     references = _reference_maps_from_root(root)
@@ -439,6 +452,9 @@ def _tables_from_root(
         loans=extended["loans"],
         characters=extended["characters"],
         dynasties=extended["dynasties"],
+        goods_catalog=_goods_catalog(eu5_data, labels),
+        building_catalog=_building_catalog(eu5_data, labels),
+        production_method_catalog=_production_method_catalog(eu5_data, labels),
     )
 
 
@@ -1808,6 +1824,74 @@ def _default_prices(eu5_data: Eu5Data) -> dict[str, float]:
         for row in eu5_data.goods.to_dicts()
         if row.get("default_market_price") is not None
     }
+
+
+def _goods_catalog(eu5_data: Eu5Data, labels: NotebookLabelResolver) -> pl.DataFrame:
+    rows = [
+        {
+            "good_id": row["name"],
+            "good_name": labels.label(row["name"]),
+            "goods_category": row.get("category"),
+            "goods_designation": row.get("method"),
+            "default_price": row.get("default_market_price"),
+            "food": row.get("food"),
+        }
+        for row in eu5_data.goods.to_dicts()
+        if row.get("name")
+    ]
+    schema = {
+        "good_id": pl.String,
+        "good_name": pl.String,
+        "goods_category": pl.String,
+        "goods_designation": pl.String,
+        "default_price": pl.Float64,
+        "food": pl.Float64,
+    }
+    return pl.DataFrame(rows, schema=schema).unique("good_id", keep="last").sort("good_id")
+
+
+def _building_catalog(eu5_data: Eu5Data, labels: NotebookLabelResolver) -> pl.DataFrame:
+    rows = [
+        {
+            "building_type": row["name"],
+            "building_name": labels.label(row["name"]),
+            "building_category": row.get("category"),
+            "pop_type": row.get("pop_type"),
+        }
+        for row in eu5_data.buildings.to_dicts()
+        if row.get("name")
+    ]
+    schema = {
+        "building_type": pl.String,
+        "building_name": pl.String,
+        "building_category": pl.String,
+        "pop_type": pl.String,
+    }
+    return pl.DataFrame(rows, schema=schema).unique("building_type", keep="last").sort("building_type")
+
+
+def _production_method_catalog(eu5_data: Eu5Data, labels: NotebookLabelResolver) -> pl.DataFrame:
+    rows = [
+        {
+            "production_method": row["name"],
+            "production_method_name": labels.label(row["name"]),
+            "building_type": row.get("building"),
+            "produced": row.get("produced"),
+        }
+        for row in eu5_data.production_methods.to_dicts()
+        if row.get("name")
+    ]
+    schema = {
+        "production_method": pl.String,
+        "production_method_name": pl.String,
+        "building_type": pl.String,
+        "produced": pl.String,
+    }
+    return (
+        pl.DataFrame(rows, schema=schema)
+        .unique(["production_method", "building_type"], keep="last")
+        .sort(["production_method", "building_type"], nulls_last=True)
+    )
 
 
 def _goods_metadata(eu5_data: Eu5Data) -> dict[str, dict[str, str | None]]:

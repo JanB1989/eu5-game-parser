@@ -524,6 +524,9 @@ def test_write_savegame_parquet_writes_all_tables(tmp_path: Path) -> None:
         "loans",
         "characters",
         "dynasties",
+        "goods_catalog",
+        "building_catalog",
+        "production_method_catalog",
     }
     assert {path.stem for path in output.glob("*.parquet")} == expected
     core_expected = expected - {
@@ -541,6 +544,23 @@ def test_write_savegame_parquet_writes_all_tables(tmp_path: Path) -> None:
         assert pl.read_parquet(output / f"{name}.parquet").height >= 1
 
 
+def test_savegame_explorer_lists_every_parser_good(tmp_path: Path) -> None:
+    data = _fixture_eu5_data(tmp_path)
+    tables = load_savegame_tables(save_path=SAVE_FIXTURE, eu5_data=data)
+
+    catalog_goods = set(tables.goods_catalog["good_id"].to_list())
+    market_goods = set(tables.market_goods["good_id"].to_list())
+    assert catalog_goods == set(data.goods["name"].to_list())
+    assert catalog_goods - market_goods, "fixture should have goods no market trades"
+
+    path = write_savegame_explorer_html(tables, tmp_path / "savegame_explorer.html")
+    payload = _embedded_payload(path.read_text(encoding="utf-8"))
+    assert {row["good_id"] for row in payload["goods"]} == catalog_goods | market_goods
+    untraded = next(row for row in payload["goods"] if row["good_id"] not in market_goods)
+    assert untraded["supply"] == 0.0
+    assert untraded["type"] is not None
+
+
 def test_write_savegame_explorer_html_embeds_market_graph_data(tmp_path: Path) -> None:
     data = _fixture_eu5_data(tmp_path)
     tables = load_savegame_tables(save_path=SAVE_FIXTURE, eu5_data=data)
@@ -552,24 +572,25 @@ def test_write_savegame_explorer_html_embeds_market_graph_data(tmp_path: Path) -
     assert "EU5 Savegame Market Explorer" in html
     assert "cytoscape.min.js" in html
     assert "Overview" in html
-    assert "Food Market" in html
+    assert "Food Market" not in html
     assert "Good Flow" in html
     assert "const payload =" in html
-    assert '"foodMarkets":' in html
+    assert '"foodMarkets":' not in html
     assert '"populationPools":' in html
+    assert '"goodNames":' in html
+    assert '"buildingNames":' in html
+    assert '"methodNames":' in html
     assert '"good_id": "masonry"' in html
     assert '"production_method": "stone_bricks"' in html
     assert "function graphElements" in html
     assert "function renderOverviewGraph" in html
-    assert "function renderFoodMarketTable" in html
-    assert "function renderFoodSummary" in html
-    assert "function renderFoodGraph" in html
-    assert "function compareFoodMarketRows" in html
+    assert "function renderFoodMarketTable" not in html
+    assert "function renderFoodGraph" not in html
+    assert "function goodName" in html
     assert 'id="goodsHeaderRow"' in html
     assert 'id="goodsFooterRow"' in html
     assert 'id="labourPool"' in html
     assert "let overviewSort = { key: \"net\", direction: \"desc\", absolute: true }" in html
-    assert "let foodSort = { key: \"missing\", direction: \"desc\" }" in html
     assert "function formatOverviewNumber" in html
     assert "maximumFractionDigits: 0" in html
     assert "function setNumericCell" in html
