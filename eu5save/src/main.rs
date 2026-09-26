@@ -12,13 +12,16 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{bail, Context, Result};
 use serde_json::json;
 
+use eu5save::derive::finish;
 use eu5save::extract::{body, extract};
+use eu5save::gamedata::GameData;
 use eu5save::references::Patterns;
 use eu5save::table::Column;
 
 struct Args {
     out: PathBuf,
     jobs: usize,
+    game_data: Option<PathBuf>,
     saves: Vec<PathBuf>,
 }
 
@@ -34,15 +37,17 @@ fn parse_args() -> Result<Args> {
     }
     let mut out = None;
     let mut jobs = 2usize;
+    let mut game_data = None;
     let mut saves = Vec::new();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--out" => out = Some(PathBuf::from(args.next().context("--out needs a value")?)),
             "--jobs" => jobs = args.next().context("--jobs needs a value")?.parse()?,
+            "--game-data" => game_data = Some(PathBuf::from(args.next().context("--game-data needs a value")?)),
             _ => saves.push(PathBuf::from(arg)),
         }
     }
-    Ok(Args { out: out.context("--out is required")?, jobs: jobs.max(1), saves })
+    Ok(Args { out: out.context("--out is required")?, jobs: jobs.max(1), game_data, saves })
 }
 
 fn file_state(path: &Path) -> Result<(u64, f64)> {
@@ -51,7 +56,7 @@ fn file_state(path: &Path) -> Result<(u64, f64)> {
     Ok((meta.len(), mtime))
 }
 
-fn process(save: &Path, out_root: &Path, patterns: &Patterns) -> serde_json::Value {
+fn process(save: &Path, out_root: &Path, patterns: &Patterns, game: Option<&GameData>) -> serde_json::Value {
     let started = Instant::now();
     let result = (|| -> Result<serde_json::Value> {
         let before = file_state(save)?;
@@ -62,24 +67,39 @@ fn process(save: &Path, out_root: &Path, patterns: &Patterns) -> serde_json::Val
             return Ok(json!({"save": save, "ok": false, "transient": true, "error": "save changed while reading"}));
         }
         let extracted = extract(body(&bytes)?, patterns)?;
+        drop(bytes);
+        let (date, playthrough_id) = (extracted.date.clone(), extracted.playthrough_id.clone());
+        let mut timings = serde_json::Map::new();
+        timings.insert("read".into(), json!(read_s));
+        for (name, seconds) in &extracted.timings {
+            timings.insert((*name).into(), json!(seconds));
+        }
+        let derive_clock = Instant::now();
+        let tables = match game {
+            Some(game) => finish(extracted, game),
+            None => extracted.tables,
+        };
+        timings.insert("derive".into(), json!(derive_clock.elapsed().as_secs_f64()));
         let stem = save.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let dir = out_root.join(&stem);
         std::fs::create_dir_all(&dir)?;
         let write_clock = Instant::now();
+        use rayon::prelude::*;
+        let written: Vec<Result<(&str, usize)>> = tables
+            .into_par_iter()
+            .map(|(name, mut table)| {
+                if name == "metadata" {
+                    table.columns.insert(0, ("path".into(), Column::Str(vec![Some(save.to_string_lossy().into_owned())])));
+                    table.columns.insert(1, ("mtime".into(), Column::Float(vec![Some(after.1)])));
+                    table.columns.insert(2, ("size".into(), Column::Int(vec![Some(after.0 as i64)])));
+                }
+                Ok((name, table.write_parquet(&dir.join(format!("{name}.parquet")))?))
+            })
+            .collect();
         let mut rows = serde_json::Map::new();
-        for (name, mut table) in extracted.tables {
-            if name == "metadata" {
-                table.columns.insert(0, ("path".into(), Column::Str(vec![Some(save.to_string_lossy().into_owned())])));
-                table.columns.insert(1, ("mtime".into(), Column::Float(vec![Some(after.1)])));
-                table.columns.insert(2, ("size".into(), Column::Int(vec![Some(after.0 as i64)])));
-            }
-            let count = table.write_parquet(&dir.join(format!("{name}.parquet")))?;
+        for result in written {
+            let (name, count) = result?;
             rows.insert(name.into(), json!(count));
-        }
-        let mut timings = serde_json::Map::new();
-        timings.insert("read".into(), json!(read_s));
-        for (name, seconds) in extracted.timings {
-            timings.insert(name.into(), json!(seconds));
         }
         timings.insert("write".into(), json!(write_clock.elapsed().as_secs_f64()));
         Ok(json!({
@@ -88,8 +108,8 @@ fn process(save: &Path, out_root: &Path, patterns: &Patterns) -> serde_json::Val
             "out": dir,
             "bytes": after.0,
             "mtime": after.1,
-            "date": extracted.date,
-            "playthrough_id": extracted.playthrough_id,
+            "date": date,
+            "playthrough_id": playthrough_id,
             "seconds": started.elapsed().as_secs_f64(),
             "timings": timings,
             "rows": rows,
@@ -101,6 +121,10 @@ fn process(save: &Path, out_root: &Path, patterns: &Patterns) -> serde_json::Val
 fn main() -> Result<()> {
     let args = parse_args()?;
     let patterns = Patterns::new();
+    let game = match &args.game_data {
+        Some(path) => Some(GameData::load(path)?),
+        None => None,
+    };
     let next = AtomicUsize::new(0);
     let stdout = Mutex::new(std::io::stdout());
     let started = SystemTime::now();
@@ -109,7 +133,7 @@ fn main() -> Result<()> {
             scope.spawn(|| loop {
                 let index = next.fetch_add(1, Ordering::SeqCst);
                 let Some(save) = args.saves.get(index) else { break };
-                let line = process(save, &args.out, &patterns);
+                let line = process(save, &args.out, &patterns, game.as_ref());
                 let out = stdout.lock().expect("stdout lock");
                 use std::io::Write;
                 let mut out = out;

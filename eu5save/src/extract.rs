@@ -26,6 +26,8 @@ const RESERVED_BUILDING_KEYS: &[&[u8]] = &[
 
 pub struct Extracted {
     pub tables: Vec<(&'static str, Table)>,
+    pub countries: Vec<references::Country>,
+    pub provinces: Vec<(i64, Option<String>)>,
     pub date: Option<String>,
     pub playthrough_id: Option<String>,
     pub timings: Vec<(&'static str, f64)>,
@@ -605,6 +607,8 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("market_goods_raw", goods_table),
             ("buildings_raw", buildings_table),
         ],
+        countries,
+        provinces,
         date,
         playthrough_id,
         timings,

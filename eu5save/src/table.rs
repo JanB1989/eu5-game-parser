@@ -70,6 +70,61 @@ impl Table {
         self.columns.first().map(|(_, c)| c.len()).unwrap_or(0)
     }
 
+    pub fn column(&self, name: &str) -> Option<&Column> {
+        self.columns.iter().find(|(n, _)| n == name).map(|(_, c)| c)
+    }
+
+    pub fn ints(&self, name: &str) -> &[Option<i64>] {
+        match self.column(name) {
+            Some(Column::Int(v)) => v,
+            _ => panic!("no int column {name}"),
+        }
+    }
+
+    pub fn floats(&self, name: &str) -> &[Option<f64>] {
+        match self.column(name) {
+            Some(Column::Float(v)) => v,
+            _ => panic!("no float column {name}"),
+        }
+    }
+
+    /// A float column, or `None` when the table has no such column (dynamic market-good buckets).
+    pub fn floats_opt(&self, name: &str) -> Option<&[Option<f64>]> {
+        match self.column(name) {
+            Some(Column::Float(v)) => Some(v),
+            _ => None,
+        }
+    }
+
+    pub fn strs(&self, name: &str) -> &[Option<String>] {
+        match self.column(name) {
+            Some(Column::Str(v)) => v,
+            _ => panic!("no string column {name}"),
+        }
+    }
+
+    pub fn str_lists(&self, name: &str) -> &[Vec<String>] {
+        match self.column(name) {
+            Some(Column::StrList(v)) => v,
+            _ => panic!("no list column {name}"),
+        }
+    }
+
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.columns.iter().map(|(n, _)| n.as_str())
+    }
+
+    /// Insert a column before `before` (or append when that column does not exist).
+    pub fn insert_before(&mut self, before: &str, name: &str, column: Column) {
+        let at = self.columns.iter().position(|(n, _)| n == before).unwrap_or(self.columns.len());
+        self.columns.insert(at, (name.to_string(), column));
+    }
+
+    pub fn remove(&mut self, name: &str) -> Option<Column> {
+        let at = self.columns.iter().position(|(n, _)| n == name)?;
+        Some(self.columns.remove(at).1)
+    }
+
     pub fn write_parquet(self, path: &Path) -> Result<usize> {
         let rows = self.rows();
         let mut fields = Vec::with_capacity(self.columns.len());
@@ -88,13 +143,16 @@ impl Table {
         // No column statistics: the files are small and read whole, and parquet-rs writes float statistics
         // fields (NaN counts) that older Polars readers reject.
         let props = WriterProperties::builder()
-            .set_compression(Compression::ZSTD(ZstdLevel::try_new(3)?))
+            .set_compression(Compression::ZSTD(ZstdLevel::try_new(1)?))
             .set_statistics_enabled(EnabledStatistics::None)
             .build();
-        let file = std::fs::File::create(path)?;
-        let mut writer = ArrowWriter::try_new(file, schema, Some(props))?;
+        // Encode in memory and write once: the Windows build writes into WSL over a file bridge where
+        // every small write is a round trip.
+        let mut buffer = Vec::with_capacity(1 << 20);
+        let mut writer = ArrowWriter::try_new(&mut buffer, schema, Some(props))?;
         writer.write(&batch)?;
         writer.close()?;
+        std::fs::write(path, &buffer)?;
         Ok(rows)
     }
 }
