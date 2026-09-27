@@ -103,6 +103,14 @@ eu5save extract --out DIR [--jobs N] [--game-data game_data.json] SAVE...
 One JSON line per save on stdout (`ok`, `date`, `playthrough_id`, `seconds`, per-phase `timings`, row
 counts, or `error` with `transient`). Without `--game-data` only the raw tables are written.
 
+## Field index
+
+`SAVE_SCHEMA.tsv` is every field path of the saves with counts, kinds and one example, so nobody has to open a
+save to see what it stores. `eu5save schema SAVE...` walks all top-level sections (the `population` section does
+not fit the tape grammar and shows as unparsed); `uv run python -m eu5gameparser.savegame.schema_index SAVE...`
+collapses data keys and writes the TSV with the game version and a timestamp in its header. Regenerate after a
+game patch from a few saves spread over the timeline.
+
 ## Script variables and market fields
 
 - `location_variables` (location_id, name, value): every script variable whose flag starts with `pp_` in a location

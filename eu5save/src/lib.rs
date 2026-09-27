@@ -8,6 +8,7 @@ pub mod extract;
 pub mod gamedata;
 pub mod pyscalar;
 pub mod references;
+pub mod schema;
 pub mod sections;
 pub mod table;
 pub mod tape;

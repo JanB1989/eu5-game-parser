@@ -34,11 +34,15 @@ fn parse_args() -> Result<Args> {
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
         Some("extract") => {}
+        Some("schema") => {
+            schema_command(args.map(PathBuf::from).collect())?;
+            std::process::exit(0);
+        }
         Some("--version") => {
             println!("eu5save {}", env!("CARGO_PKG_VERSION"));
             std::process::exit(0);
         }
-        _ => bail!("usage: eu5save extract --out DIR [--jobs N] SAVE..."),
+        _ => bail!("usage: eu5save extract --out DIR [--jobs N] SAVE... | eu5save schema SAVE..."),
     }
     let mut out = None;
     let mut jobs = 2usize;
@@ -53,6 +57,37 @@ fn parse_args() -> Result<Args> {
         }
     }
     Ok(Args { out: out.context("--out is required")?, jobs: jobs.max(1), game_data, saves })
+}
+
+/// `eu5save schema SAVE...`: the merged field index of the saves as one JSON object on stdout.
+fn schema_command(saves: Vec<PathBuf>) -> Result<()> {
+    use std::collections::BTreeMap;
+    let results: Vec<Result<BTreeMap<String, eu5save::schema::Field>>> = {
+        use rayon::prelude::*;
+        saves.par_iter().map(|save| {
+            let bytes = std::fs::read(save).with_context(|| format!("reading {}", save.display()))?;
+            eu5save::schema::schema(body(&bytes)?)
+        }).collect()
+    };
+    let mut merged: BTreeMap<String, eu5save::schema::Field> = BTreeMap::new();
+    for result in results {
+        for (path, field) in result? {
+            let m = merged.entry(path).or_default();
+            m.count += field.count;
+            m.saves += 1;
+            for (k, v) in field.kinds {
+                *m.kinds.entry(k).or_insert(0) += v;
+            }
+            if m.example.is_empty() {
+                m.example = field.example;
+            }
+        }
+    }
+    let out: serde_json::Map<String, serde_json::Value> = merged.into_iter().map(|(path, f)| {
+        (path, json!({"count": f.count, "saves": f.saves, "kinds": f.kinds, "example": f.example}))
+    }).collect();
+    println!("{}", json!({"saves": saves, "fields": out}));
+    Ok(())
 }
 
 fn file_state(path: &Path) -> Result<(u64, f64)> {
