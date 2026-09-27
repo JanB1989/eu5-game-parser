@@ -105,13 +105,13 @@ counts, or `error` with `transient`). Without `--game-data` only the raw tables 
 
 ## Script variables and market fields
 
--  (location_id, name, value): every script variable whose flag starts with  in a location
-  block (), decoded from the save fixed point (identity / 100000, negatives wrap as unsigned 64 bit). A
-  console script that sets  location variables before a save thus lands in a table (measuring kits:
-  constructor , ).
--  carries ,  (to the current market, value of the last monthly tick),
-   (to , the market with the highest access) and 
-  (dominant language);  carries  (the market language). See constructor .
+- `location_variables` (location_id, name, value): every script variable whose flag starts with `pp_` in a location
+  block (`variables`), decoded from the save fixed point (identity / 100000, negatives wrap as unsigned 64 bit). A
+  console script that sets `pp_*` location variables before a save thus lands in a table (measuring kits:
+  constructor `tools/markets/pp_mk.txt`, `tools/migration/`).
+- `locations` carries `market_access`, `market_attraction` (to the current market, value of the last monthly tick),
+  `second_best_market_access` (to `second_best_market_id`, the market with the highest access) and `language`
+  (dominant language); `markets` carries `language` (the market language). See constructor `docs/market_rulebook.md`.
 
 ## Adding a field
 
