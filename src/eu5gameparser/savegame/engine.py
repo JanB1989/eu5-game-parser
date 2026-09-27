@@ -333,6 +333,25 @@ def _countries(
     return countries
 
 
+def _cultures(base: Path, fallback: pl.DataFrame) -> pl.DataFrame:
+    """culture_manager: culture_id, culture, language (the culture's language or dialect key)."""
+    path = base / "cultures.parquet"
+    return pl.read_parquet(path) if path.exists() else fallback
+
+
+def _pops(base: Path, locations: pl.DataFrame, fallback: pl.DataFrame) -> pl.DataFrame:
+    """One row per pop (engine table `pops`) with the location slug and culture key."""
+    path = base / "pops.parquet"
+    if not path.exists():
+        return fallback
+    pops = pl.read_parquet(path).join(
+        locations.select("location_id", pl.col("slug").alias("location_slug")), on="location_id", how="left")
+    cultures = _cultures(base, pl.DataFrame())
+    if not cultures.is_empty():
+        pops = pops.join(cultures.select("culture_id", "culture"), on="culture_id", how="left")
+    return pops
+
+
 def assemble_engine_output(
     out_dir: str | Path,
     eu5_data: Eu5Data,
@@ -382,9 +401,9 @@ def assemble_engine_output(
         ),
         accounting_checks=cast(t["accounting_checks"], ex._accounting_schema()),
         countries=extended["countries"],
-        population=extended["population"],
+        population=_pops(base, locations, extended["population"]),
         provinces=extended["provinces"],
-        cultures=extended["cultures"],
+        cultures=_cultures(base, extended["cultures"]),
         religions=extended["religions"],
         estates=extended["estates"],
         loans=extended["loans"],

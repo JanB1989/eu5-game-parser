@@ -1,6 +1,6 @@
 # EU5 save field index (eu5gameparser.savegame.schema_index; regenerate after a game patch)
 # game version 1.3.11, build u26q2/release/1.3.11
-# generated 2026-09-27 09:47 from 7 saves: pp_mkt_0d.eu5, autosave_933c8262-271c-44ed-95be-216773989861_88.eu5, autosave_933c8262-271c-44ed-95be-216773989861_68.eu5, autosave_933c8262-271c-44ed-95be-216773989861_49.eu5, autosave_933c8262-271c-44ed-95be-216773989861_29.eu5, autosave_933c8262-271c-44ed-95be-216773989861_9.eu5, autosave_933c8262-271c-44ed-95be-216773989861.eu5
+# generated 2026-09-27 10:11 from 7 saves: pp_mkt_0d.eu5, autosave_933c8262-271c-44ed-95be-216773989861_88.eu5, autosave_933c8262-271c-44ed-95be-216773989861_68.eu5, autosave_933c8262-271c-44ed-95be-216773989861_49.eu5, autosave_933c8262-271c-44ed-95be-216773989861_29.eu5, autosave_933c8262-271c-44ed-95be-216773989861_9.eu5, autosave_933c8262-271c-44ed-95be-216773989861.eu5
 # path: numeric/date keys = *, list items = [], data keys of big maps = <key>; saves = in how many of the saves
 path	saves	count	kinds	example	data_keys
 advance_manager	7	7	block		
@@ -2719,7 +2719,30 @@ periphora	7	7	block
 periphora.database	7	7	block		
 periphora.database.*	6	6	text	none	
 playing_past_end_date	7	7	bool	no	
-population	7	7	unparsed	36 MB	
+population	7	7	block		
+population.database	7	7	block		
+population.database.*	7	1190044	block,text	none	
+population.database.*.all_levies	7	69012	block		
+population.database.*.all_levies.Army	7	68848	list	{ 16777369 ... } (1 items)	
+population.database.*.all_levies.Navy	4	352	list	{ 50331895 ... } (3 items)	
+population.database.*.building	7	13694	int	101	
+population.database.*.culture	7	1174496	int	1851	
+population.database.*.estate	7	1174496	text	nobles_estate	
+population.database.*.event_satisfaction	6	48117	float,int	-0.14	
+population.database.*.goods	7	737905	float,int	0.90909	
+population.database.*.intervention_satisfaction	6	335389	float,int	0.02138	
+population.database.*.literacy	7	1134961	float,int	38	
+population.database.*.missing	7	1174371	block		
+population.database.*.missing.<key>	7	3430101	float,text	0.05167	55 keys, e.g. amber
+population.database.*.owner	7	33615	int	14	
+population.database.*.price	7	1115633	float,int	-0.32048	
+population.database.*.religion	7	1174496	int	12	
+population.database.*.satisfaction	7	932092	float,int	0.62042	
+population.database.*.size	7	1174287	float,int	0.21854	
+population.database.*.status	7	920759	text	Primary	
+population.database.*.type	7	1174496	text	nobles	
+population.needed	7	7	block		
+population.needed.{block}	7	947435	list	{ 41 ... } (13284 items)	
 previous_played	6	6	block		
 previous_played.[]	6	6	block		
 previous_played.[].idtype	6	6	int	4294967295	
@@ -3501,38 +3524,211 @@ variables.map_data.[].list.[].value.flag	7	7	text	cmf_core__action_bar_buttons_m
 variables.map_data.[].list.[].value.identity	7	35	int	300000	
 variables.map_data.[].list.[].value.type	7	98	text	value	
 variables.map_data.[].name	7	21	text	cmm	
-war_manager	7	7	block,unparsed	2 MB	
-war_manager.database	1	1	block		
-war_manager.database.*	1	5	block		
-war_manager.database.*.action	1	5	date	1337.3.15	
-war_manager.database.*.all	1	5	block		
-war_manager.database.*.all.[]	1	95	block		
-war_manager.database.*.all.[].all_history	1	95	block		
-war_manager.database.*.all.[].all_history.[]	1	95	block		
-war_manager.database.*.all.[].all_history.[].joined	1	95	block		
-war_manager.database.*.all.[].all_history.[].request	1	95	block		
-war_manager.database.*.all.[].country	1	95	int	291	
-war_manager.database.*.all.[].status	1	95	text	Active	
-war_manager.database.*.attacker_losses	1	5	block		
-war_manager.database.*.attacker_losses.losses	1	5	block		
-war_manager.database.*.defender_losses	1	5	block		
-war_manager.database.*.defender_losses.losses	1	5	block		
-war_manager.database.*.has_civil_war	1	1	bool	yes	
-war_manager.database.*.locations	1	5	block		
-war_manager.database.*.locations.*	1	1004	int	355	
-war_manager.database.*.original_attacker	1	5	int	291	
-war_manager.database.*.original_attacker_target	1	5	int	290	
-war_manager.database.*.original_defenders	1	5	list	{ 290 ... } (1 items)	
-war_manager.database.*.start_date	1	5	date	1332.7.6	
-war_manager.database.*.superiority	1	2	block		
-war_manager.database.*.superiority.casus_belli	1	2	text	cb_unify_ilkahante	
-war_manager.database.*.superiority.type	1	2	text	unify_ilkhanate_wargoal	
-war_manager.database.*.take_province	1	2	block		
-war_manager.database.*.take_province.casus_belli	1	2	text	cb_crusade	
-war_manager.database.*.take_province.target	1	2	block		
-war_manager.database.*.take_province.target.target_locations	1	2	list	{ 3810 ... } (2 items)	
-war_manager.database.*.take_province.target.target_province	1	2	int	2905	
-war_manager.database.*.take_province.type	1	2	text	crusade_conquest	
+war_manager	7	7	block		
+war_manager.database	7	7	block		
+war_manager.database.*	7	713	block,text	none	
+war_manager.database.*.action	7	72	date	1337.3.15	
+war_manager.database.*.all	7	72	block		
+war_manager.database.*.all.[]	7	851	block		
+war_manager.database.*.all.[].all_history	7	851	block		
+war_manager.database.*.all.[].all_history.[]	7	851	block		
+war_manager.database.*.all.[].all_history.[].joined	7	835	block		
+war_manager.database.*.all.[].all_history.[].left	5	73	block		
+war_manager.database.*.all.[].all_history.[].refused	4	16	block		
+war_manager.database.*.all.[].all_history.[].request	7	851	block		
+war_manager.database.*.all.[].country	7	851	int	291	
+war_manager.database.*.all.[].status	7	851	text	Active	
+war_manager.database.*.attacker_access_treaties	4	4	list	{ 1669 ... } (1 items)	
+war_manager.database.*.attacker_levy_pop_losses	6	42	float	0.5327	
+war_manager.database.*.attacker_losses	7	72	block		
+war_manager.database.*.attacker_losses.losses	7	72	block		
+war_manager.database.*.attacker_losses.losses.army_artillery	4	8	block		
+war_manager.database.*.attacker_losses.losses.army_artillery.Attrition	4	5	int	232	
+war_manager.database.*.attacker_losses.losses.army_artillery.Battle	4	7	int	1571	
+war_manager.database.*.attacker_losses.losses.army_auxiliary	6	19	block		
+war_manager.database.*.attacker_losses.losses.army_auxiliary.Attrition	6	14	int	6	
+war_manager.database.*.attacker_losses.losses.army_auxiliary.Battle	6	12	int	20	
+war_manager.database.*.attacker_losses.losses.army_auxiliary.Capture	2	3	int	44	
+war_manager.database.*.attacker_losses.losses.army_heavy_cavalry	6	44	block		
+war_manager.database.*.attacker_losses.losses.army_heavy_cavalry.Attrition	6	32	int	18	
+war_manager.database.*.attacker_losses.losses.army_heavy_cavalry.Battle	6	31	int	933	
+war_manager.database.*.attacker_losses.losses.army_heavy_infantry	6	31	block		
+war_manager.database.*.attacker_losses.losses.army_heavy_infantry.Attrition	5	22	int	8	
+war_manager.database.*.attacker_losses.losses.army_heavy_infantry.Battle	6	20	int	8	
+war_manager.database.*.attacker_losses.losses.army_heavy_infantry.Capture	1	1	int	772	
+war_manager.database.*.attacker_losses.losses.army_light_cavalry	6	23	block		
+war_manager.database.*.attacker_losses.losses.army_light_cavalry.Attrition	6	17	int	28	
+war_manager.database.*.attacker_losses.losses.army_light_cavalry.Battle	6	18	int	197	
+war_manager.database.*.attacker_losses.losses.army_light_infantry	6	52	block		
+war_manager.database.*.attacker_losses.losses.army_light_infantry.Attrition	6	38	int	500	
+war_manager.database.*.attacker_losses.losses.army_light_infantry.Battle	6	42	int	220	
+war_manager.database.*.attacker_losses.losses.army_light_infantry.Capture	3	3	int	692	
+war_manager.database.*.attacker_losses.losses.navy_galley	2	2	block		
+war_manager.database.*.attacker_losses.losses.navy_galley.Battle	2	2	int	5	
+war_manager.database.*.attacker_losses.losses.navy_heavy_ship	2	2	block		
+war_manager.database.*.attacker_losses.losses.navy_heavy_ship.Battle	2	2	int	4	
+war_manager.database.*.attacker_losses.losses.navy_light_ship	1	1	block		
+war_manager.database.*.attacker_losses.losses.navy_light_ship.Battle	1	1	int	20	
+war_manager.database.*.attacker_losses.losses.navy_light_ship.Capture	1	1	int	1	
+war_manager.database.*.attacker_losses.losses.navy_transport	2	2	block		
+war_manager.database.*.attacker_losses.losses.navy_transport.Battle	1	1	int	2	
+war_manager.database.*.attacker_losses.losses.navy_transport.Capture	2	2	int	4	
+war_manager.database.*.attacker_score	5	24	float,int	6	
+war_manager.database.*.attacker_siege_pop_losses	6	27	float	0.00471	
+war_manager.database.*.battle	6	298	block		
+war_manager.database.*.battle.attacker	6	298	block		
+war_manager.database.*.battle.attacker.character	6	283	int	57681	
+war_manager.database.*.battle.attacker.imprisoned	6	298	list	{ 0 ... } (10 items)	
+war_manager.database.*.battle.attacker.losses	6	298	list	{ 0.22712 ... } (10 items)	
+war_manager.database.*.battle.attacker.non_levy	6	298	float,int	0.75	
+war_manager.database.*.battle.attacker.total	6	298	list	{ 0.5 ... } (10 items)	
+war_manager.database.*.battle.attacker.who	6	442	block		
+war_manager.database.*.battle.attacker.who.country	6	442	int	20	
+war_manager.database.*.battle.attacker.who.experience	6	442	float	7.3218	
+war_manager.database.*.battle.attacker.who.levy	6	442	float,int	0.75	
+war_manager.database.*.battle.attacker.who.prestige	6	401	float	-0.09861	
+war_manager.database.*.battle.attacker.who.size	6	442	float,int	0.75	
+war_manager.database.*.battle.attacker.who.tradition	6	366	float	3.2034	
+war_manager.database.*.battle.attacker.who.war_exhaustion	6	366	float	0.32034	
+war_manager.database.*.battle.date	6	298	date	1401.11.5	
+war_manager.database.*.battle.defender	6	298	block		
+war_manager.database.*.battle.defender.character	6	266	int	59874	
+war_manager.database.*.battle.defender.imprisoned	6	298	list	{ 0 ... } (10 items)	
+war_manager.database.*.battle.defender.losses	6	298	list	{ 0.15922 ... } (10 items)	
+war_manager.database.*.battle.defender.non_levy	6	298	float,int	1.01994	
+war_manager.database.*.battle.defender.total	6	298	list	{ 0.89 ... } (10 items)	
+war_manager.database.*.battle.defender.who	6	458	block		
+war_manager.database.*.battle.defender.who.country	6	458	int	25	
+war_manager.database.*.battle.defender.who.experience	6	458	float,int	2.6808	
+war_manager.database.*.battle.defender.who.levy	6	458	float,int	1.01994	
+war_manager.database.*.battle.defender.who.prestige	6	387	float	0.19323	
+war_manager.database.*.battle.defender.who.size	6	458	float,int	1.207	
+war_manager.database.*.battle.defender.who.tradition	6	420	float	1.1897	
+war_manager.database.*.battle.defender.who.war_exhaustion	6	420	float	0.14079	
+war_manager.database.*.battle.is_land	2	10	bool	no	
+war_manager.database.*.battle.location	6	298	int	6664	
+war_manager.database.*.battle.result	6	298	bool	no	
+war_manager.database.*.battle.war_attacker_win	6	298	bool	no	
+war_manager.database.*.battle.war_score	6	298	float,int	-4.74825	
+war_manager.database.*.battle.war_score_is_relevant	5	41	bool	no	
+war_manager.database.*.defender_access_treaties	4	5	list	{ 2021 ... } (1 items)	
+war_manager.database.*.defender_levy_pop_losses	6	42	float	0.19722	
+war_manager.database.*.defender_losses	7	72	block		
+war_manager.database.*.defender_losses.losses	7	72	block		
+war_manager.database.*.defender_losses.losses.army_artillery	4	7	block		
+war_manager.database.*.defender_losses.losses.army_artillery.Attrition	3	5	int	31	
+war_manager.database.*.defender_losses.losses.army_artillery.Battle	4	7	int	6937	
+war_manager.database.*.defender_losses.losses.army_auxiliary	6	22	block		
+war_manager.database.*.defender_losses.losses.army_auxiliary.Attrition	6	16	int	10	
+war_manager.database.*.defender_losses.losses.army_auxiliary.Battle	6	18	int	46	
+war_manager.database.*.defender_losses.losses.army_auxiliary.Capture	5	9	int	60	
+war_manager.database.*.defender_losses.losses.army_heavy_cavalry	6	42	block		
+war_manager.database.*.defender_losses.losses.army_heavy_cavalry.Attrition	6	34	int	1	
+war_manager.database.*.defender_losses.losses.army_heavy_cavalry.Battle	6	30	int	18	
+war_manager.database.*.defender_losses.losses.army_heavy_infantry	6	24	block		
+war_manager.database.*.defender_losses.losses.army_heavy_infantry.Attrition	4	15	int	28	
+war_manager.database.*.defender_losses.losses.army_heavy_infantry.Battle	6	20	int	19	
+war_manager.database.*.defender_losses.losses.army_heavy_infantry.Capture	1	1	int	73	
+war_manager.database.*.defender_losses.losses.army_light_cavalry	6	26	block		
+war_manager.database.*.defender_losses.losses.army_light_cavalry.Attrition	5	18	int	10	
+war_manager.database.*.defender_losses.losses.army_light_cavalry.Battle	6	18	int	502	
+war_manager.database.*.defender_losses.losses.army_light_infantry	6	50	block		
+war_manager.database.*.defender_losses.losses.army_light_infantry.Attrition	6	35	int	1	
+war_manager.database.*.defender_losses.losses.army_light_infantry.Battle	6	43	int	153	
+war_manager.database.*.defender_losses.losses.army_light_infantry.Capture	3	4	int	397	
+war_manager.database.*.defender_losses.losses.navy_galley	1	1	block		
+war_manager.database.*.defender_losses.losses.navy_galley.Battle	1	1	int	6	
+war_manager.database.*.defender_losses.losses.navy_heavy_ship	1	2	block		
+war_manager.database.*.defender_losses.losses.navy_heavy_ship.Battle	1	1	int	1	
+war_manager.database.*.defender_losses.losses.navy_heavy_ship.Capture	1	1	int	1	
+war_manager.database.*.defender_losses.losses.navy_light_ship	1	2	block		
+war_manager.database.*.defender_losses.losses.navy_light_ship.Battle	1	2	int	12	
+war_manager.database.*.defender_losses.losses.navy_light_ship.Capture	1	1	int	1	
+war_manager.database.*.defender_losses.losses.navy_transport	2	2	block		
+war_manager.database.*.defender_losses.losses.navy_transport.Capture	2	2	int	4	
+war_manager.database.*.defender_score	6	26	float,int	19	
+war_manager.database.*.defender_siege_pop_losses	6	37	float	4.17414	
+war_manager.database.*.dependency	5	21	block		
+war_manager.database.*.dependency.first	5	21	int	890	
+war_manager.database.*.dependency.named_targets	5	21	block		
+war_manager.database.*.dependency.named_targets.[]	5	21	block		
+war_manager.database.*.dependency.named_targets.[].flag	5	21	text	subject_type	
+war_manager.database.*.dependency.named_targets.[].target	5	21	block		
+war_manager.database.*.dependency.named_targets.[].target.object	5	21	text	vassal	
+war_manager.database.*.dependency.named_targets.[].target.type	5	21	text	subject_type	
+war_manager.database.*.dependency.second	5	21	int	791	
+war_manager.database.*.dependency.seed	5	13	int	1348533037	
+war_manager.database.*.dependency.start_date	5	13	date	1397.2.1	
+war_manager.database.*.destroy_army	2	3	block		
+war_manager.database.*.destroy_army.casus_belli	2	3	text	cb_sengoku	
+war_manager.database.*.destroy_army.target	2	3	block		
+war_manager.database.*.destroy_army.target.target_country	2	3	int	715	
+war_manager.database.*.destroy_army.type	2	3	text	sengoku_wargoal	
+war_manager.database.*.end_date	4	9	date	1401.7.3	
+war_manager.database.*.has_civil_war	7	15	bool	yes	
+war_manager.database.*.independence	6	17	block		
+war_manager.database.*.independence.casus_belli	6	17	text	cb_independence_war	
+war_manager.database.*.independence.target	6	17	block		
+war_manager.database.*.independence.target.target_locations	6	17	int,list	21915	
+war_manager.database.*.independence.target.target_province	6	17	int	33557461	
+war_manager.database.*.independence.type	6	17	text	independence	
+war_manager.database.*.last_warscore_quarter	6	53	int	49	
+war_manager.database.*.last_warscore_year	6	40	int	59	
+war_manager.database.*.locations	7	72	block		
+war_manager.database.*.locations.*	7	24201	int	355	
+war_manager.database.*.next_quarter_update	6	67	date	1402.6.18	
+war_manager.database.*.next_year_update	6	67	date	1402.9.9	
+war_manager.database.*.opinion_improvement	5	15	block		
+war_manager.database.*.opinion_improvement.first	5	15	int	2059	
+war_manager.database.*.opinion_improvement.second	5	15	int	2050	
+war_manager.database.*.opinion_improvement.start_date	5	15	date	1399.8.26	
+war_manager.database.*.original_attacker	7	72	int	291	
+war_manager.database.*.original_attacker_target	7	72	int	290	
+war_manager.database.*.original_defenders	7	72	list	{ 290 ... } (1 items)	
+war_manager.database.*.potential_for_diplomacy	6	20	block		
+war_manager.database.*.potential_for_diplomacy.[]	6	91	block		
+war_manager.database.*.potential_for_diplomacy.[].all_history	6	91	block		
+war_manager.database.*.potential_for_diplomacy.[].all_history.[]	6	91	block		
+war_manager.database.*.potential_for_diplomacy.[].all_history.[].request	6	91	block		
+war_manager.database.*.potential_for_diplomacy.[].country	6	91	int	206	
+war_manager.database.*.potential_for_diplomacy.[].status	6	91	text	Potential	
+war_manager.database.*.previous	4	9	bool	yes	
+war_manager.database.*.revolt	6	25	bool	yes	
+war_manager.database.*.scripted_mutual	1	1	block		
+war_manager.database.*.scripted_mutual.first	1	1	int	625	
+war_manager.database.*.scripted_mutual.named_targets	1	1	block		
+war_manager.database.*.scripted_mutual.named_targets.[]	1	1	block		
+war_manager.database.*.scripted_mutual.named_targets.[].flag	1	1	text	scripted_relation_type	
+war_manager.database.*.scripted_mutual.named_targets.[].target	1	1	block		
+war_manager.database.*.scripted_mutual.named_targets.[].target.object	1	1	text	alliance	
+war_manager.database.*.scripted_mutual.named_targets.[].target.type	1	1	text	relation_type	
+war_manager.database.*.scripted_mutual.second	1	1	int	627	
+war_manager.database.*.scripted_mutual.start_date	1	1	date	1752.12.23.11	
+war_manager.database.*.scripted_oneway	2	6	block		
+war_manager.database.*.scripted_oneway.first	2	6	int	1548	
+war_manager.database.*.scripted_oneway.named_targets	2	6	block		
+war_manager.database.*.scripted_oneway.named_targets.[]	2	6	block		
+war_manager.database.*.scripted_oneway.named_targets.[].flag	2	6	text	scripted_relation_type	
+war_manager.database.*.scripted_oneway.named_targets.[].target	2	6	block		
+war_manager.database.*.scripted_oneway.named_targets.[].target.object	2	6	text	trade_access	
+war_manager.database.*.scripted_oneway.named_targets.[].target.type	2	6	text	relation_type	
+war_manager.database.*.scripted_oneway.second	2	6	int	1545	
+war_manager.database.*.scripted_oneway.start_date	2	5	date	1337.4.1	
+war_manager.database.*.stalled_years	6	67	int	0	
+war_manager.database.*.start_date	7	72	date	1332.7.6	
+war_manager.database.*.subjects_fighting_for_independence	4	7	list	{ 1026 ... } (1 items)	
+war_manager.database.*.superiority	5	8	block		
+war_manager.database.*.superiority.casus_belli	5	8	text	cb_unify_ilkahante	
+war_manager.database.*.superiority.target	4	6	block		
+war_manager.database.*.superiority.target.target_country	4	6	int	523	
+war_manager.database.*.superiority.type	5	8	text	unify_ilkhanate_wargoal	
+war_manager.database.*.take_province	7	25	block		
+war_manager.database.*.take_province.casus_belli	7	25	text	cb_crusade	
+war_manager.database.*.take_province.on_behalf_of	1	1	int	2409	
+war_manager.database.*.take_province.target	7	25	block		
+war_manager.database.*.take_province.target.target_locations	7	25	int,list	{ 3810 ... } (2 items)	
+war_manager.database.*.take_province.target.target_province	7	25	int	2905	
+war_manager.database.*.take_province.type	7	25	text	crusade_conquest	
 war_manager.database.*.variables	1	1	block		
 war_manager.database.*.variables.data	1	1	block		
 war_manager.database.*.variables.data.[]	1	1	block		
@@ -3540,12 +3736,40 @@ war_manager.database.*.variables.data.[].data	1	1	block
 war_manager.database.*.variables.data.[].data.identity	1	1	int	1	
 war_manager.database.*.variables.data.[].data.type	1	1	text	boolean	
 war_manager.database.*.variables.data.[].flag	1	1	text	teu_lit_first_war	
-war_manager.database.*.war_name	1	5	block,text	SCALIGER_WAR_NAME	
-war_manager.database.*.war_name.bases	1	4	block		
-war_manager.database.*.war_name.bases.First	1	3	text	SCO	
-war_manager.database.*.war_name.bases.Second	1	3	text	LIT	
-war_manager.database.*.war_name.name	1	4	text	CIVIL_WAR_NAME	
-war_manager.database.*.war_name.ordinal	1	4	int	1	
+war_manager.database.*.war_direction_quarter	6	33	int	5	
+war_manager.database.*.war_direction_year	6	30	int	59	
+war_manager.database.*.war_goal_blocked	4	5	int	46	
+war_manager.database.*.war_goal_held	4	6	int	559	
+war_manager.database.*.war_name	7	72	block,text	SCALIGER_WAR_NAME	
+war_manager.database.*.war_name.bases	7	71	block		
+war_manager.database.*.war_name.bases.First	7	70	block,text	SCO	
+war_manager.database.*.war_name.bases.First.bases	6	14	block		
+war_manager.database.*.war_name.bases.First.bases.Base	6	14	text	TEO	
+war_manager.database.*.war_name.bases.First.key	6	16	block		
+war_manager.database.*.war_name.bases.First.key.Adjective	6	16	text	CIVILWAR_FACTION_religious_ADJECTIVE	
+war_manager.database.*.war_name.bases.First.name	6	67	text	CIL	
+war_manager.database.*.war_name.bases.First.override_adj	6	67	block,text	coatlicamac_province	
+war_manager.database.*.war_name.bases.First.override_adj.key	6	50	text	CIL_ADJ	
+war_manager.database.*.war_name.bases.First.override_adj.variables	6	50	block		
+war_manager.database.*.war_name.bases.First.override_name	1	1	text	awaji	
+war_manager.database.*.war_name.bases.Second	7	49	block,text	LIT	
+war_manager.database.*.war_name.bases.Second.key	2	4	block		
+war_manager.database.*.war_name.bases.Second.key.Adjective	2	4	text	GBR_ADJ	
+war_manager.database.*.war_name.bases.Second.name	6	46	text	ERE	
+war_manager.database.*.war_name.bases.Second.override_adj	6	46	block,text	bursol_area	
+war_manager.database.*.war_name.bases.Second.override_adj.key	6	33	text	ERE_ADJ	
+war_manager.database.*.war_name.bases.Second.override_adj.variables	6	33	block		
+war_manager.database.*.war_name.bases.Second.override_name	1	1	text	oosumi_province	
+war_manager.database.*.war_name.name	7	71	text	CIVIL_WAR_NAME	
+war_manager.database.*.war_name.ordinal	7	71	int	1	
+war_manager.database.*.war_name.override_adj	6	67	block,text	coatlicamac_province	
+war_manager.database.*.war_name.override_adj.key	6	50	text	CIL_ADJ	
+war_manager.database.*.war_name.override_adj.variables	6	50	block		
+war_manager.database.*.war_name.override_adj.variables.[]	6	650	block		
+war_manager.database.*.war_name.override_adj.variables.[].key	6	650	text	NUM	
+war_manager.database.*.war_name.override_adj.variables.[].value	6	64	block,text	irgiz_province	
+war_manager.names	6	6	block		
+war_manager.names.{block}	6	14018	bool	yes	
 weather	7	7	block		
 weather.database	7	7	block		
 weather.database.*	6	166	block,text	none	

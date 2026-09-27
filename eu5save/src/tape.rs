@@ -166,23 +166,29 @@ struct Parser<'a> {
     items: Vec<NodeId>,
     entry_stack: Vec<Entry>,
     item_stack: Vec<NodeId>,
+    last_end: u32,
 }
 
 impl<'a> Parser<'a> {
     #[inline]
     fn advance(&mut self) -> Result<Token> {
         let current = self.token;
+        self.last_end = current.span.end;
         self.token = self.lexer.next()?;
         Ok(current)
     }
 
     fn expect(&mut self, kind: Kind) -> Result<Token> {
         if self.token.kind != kind {
+            let at = self.token.span.start as usize;
+            let buf = self.lexer.buf;
+            let context = String::from_utf8_lossy(&buf[at.saturating_sub(80)..(at + 40).min(buf.len())]).into_owned();
             bail!(
-                "Expected {:?}, got {:?} at offset {}",
+                "Expected {:?}, got {:?} at offset {} near {:?}",
                 kind,
                 self.token.kind,
-                self.token.span.start
+                self.token.span.start,
+                context
             );
         }
         self.advance()
@@ -210,8 +216,17 @@ impl<'a> Parser<'a> {
                 Kind::RBrace => break,
                 Kind::Eof => bail!("Unexpected end of file inside block at offset {}", self.token.span.start),
                 Kind::LBrace => {
+                    let start = self.token.span.start;
                     let child = self.parse_list()?;
-                    self.item_stack.push(child);
+                    if self.token.kind == Kind::Op {
+                        // a block as key (`{ demand=pop_demand }={ 41 48 }` in population): the key is its text
+                        let key = Span { start, end: self.last_end, flags: 0 };
+                        let op = self.advance()?;
+                        let value = self.parse_value()?;
+                        self.entry_stack.push(Entry { key, op: op.op, value });
+                    } else {
+                        self.item_stack.push(child);
+                    }
                     continue;
                 }
                 _ => {}
@@ -255,6 +270,7 @@ impl<'a> Tape<'a> {
             items: Vec::with_capacity(estimate / 8),
             entry_stack: Vec::with_capacity(1024),
             item_stack: Vec::with_capacity(1024),
+            last_end: 0,
         };
         let root = parser.parse_value()?;
         if parser.token.kind != Kind::Eof {

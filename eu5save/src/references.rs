@@ -30,7 +30,7 @@ const SCALAR_KEYS: &[&str] = &[
     "size", "type", "definition", "tag", "country_name", "name", "country_type", "level", "capital",
     "primary_culture", "primary_religion", "religion", "population", "gold", "stability", "prestige",
     "government_power", "purity", "righteousness", "expense", "loan_capacity", "coin_minting", "ADM", "MIL",
-    "first", "second", "province_definition",
+    "first", "second", "province_definition", "culture", "estate", "status", "satisfaction", "literacy",
 ];
 const BLOCK_KEYS: &[&str] = &[
     "currency_data", "economy", "score", "score_rating", "owned_locations", "controlled_locations", "core_locations",
@@ -200,6 +200,12 @@ fn or_text(a: Option<&[u8]>, b: impl FnOnce() -> Option<Vec<u8>>) -> Option<Vec<
 pub struct Pop {
     pub pop_type: Option<String>,
     pub size: Option<f64>,
+    pub culture: Option<i64>,
+    pub religion: Option<i64>,
+    pub estate: Option<String>,
+    pub status: Option<String>,
+    pub satisfaction: Option<f64>,
+    pub literacy: Option<f64>,
 }
 
 /// `_population_from_raw`: pop id -> (type, size), in database order (later duplicates overwrite).
@@ -213,7 +219,17 @@ pub fn population(p: &Patterns, section: Option<&[u8]>) -> HashMap<i64, Pop> {
         .map(|(id, block)| {
             let size = scalar_float(p.first_scalar(block, "size"));
             let pop_type = p.first_scalar(block, "type").map(text);
-            (*id, Pop { pop_type, size })
+            let int = |key: &str| p.first_scalar(block, key).and_then(|v| std::str::from_utf8(v).ok()?.parse::<i64>().ok());
+            (*id, Pop {
+                pop_type,
+                size,
+                culture: int("culture"),
+                religion: int("religion"),
+                estate: p.first_scalar(block, "estate").map(text),
+                status: p.first_scalar(block, "status").map(text),
+                satisfaction: scalar_float(p.first_scalar(block, "satisfaction")),
+                literacy: scalar_float(p.first_scalar(block, "literacy")),
+            })
         })
         .collect();
     parsed.into_iter().collect()

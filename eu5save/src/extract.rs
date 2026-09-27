@@ -308,6 +308,55 @@ fn roads_table(body: &[u8], sections: &HashMap<String, SectionValue>) -> Result<
     Ok(table)
 }
 
+/// One row per pop: the location that lists it (`population.pops`) and its fields from the population section.
+fn pops_table(tape: &Tape, pops: &HashMap<i64, Pop>) -> Table {
+    let mut pop_id = Vec::new();
+    let mut location = Vec::new();
+    let mut pop_type = Vec::new();
+    let mut size = Vec::new();
+    let mut culture = Vec::new();
+    let mut religion = Vec::new();
+    let mut estate = Vec::new();
+    let mut status = Vec::new();
+    let mut satisfaction = Vec::new();
+    let mut literacy = Vec::new();
+    if let Some(locations) = tape.first_block(Some(tape.root), b"locations") {
+        for entry in tape.entries(locations) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let Some(location_id) = key_int(tape, entry.key) else { continue };
+            let Some(list) = pops_block(tape, entry.value) else { continue };
+            for value in tape.list_scalars(list) {
+                let Some(id) = value.to_int() else { continue };
+                let pop = pops.get(&id);
+                pop_id.push(Some(id));
+                location.push(Some(location_id));
+                pop_type.push(pop.and_then(|p| p.pop_type.clone()));
+                size.push(pop.and_then(|p| p.size));
+                culture.push(pop.and_then(|p| p.culture));
+                religion.push(pop.and_then(|p| p.religion));
+                estate.push(pop.and_then(|p| p.estate.clone()));
+                status.push(pop.and_then(|p| p.status.clone()));
+                satisfaction.push(pop.and_then(|p| p.satisfaction));
+                literacy.push(pop.and_then(|p| p.literacy));
+            }
+        }
+    }
+    let mut table = Table::new();
+    table.push("pop_id", Column::Int(pop_id));
+    table.push("location_id", Column::Int(location));
+    table.push("pop_type", Column::Str(pop_type));
+    table.push("size", Column::Float(size));
+    table.push("culture_id", Column::Int(culture));
+    table.push("religion_id", Column::Int(religion));
+    table.push("estate", Column::Str(estate));
+    table.push("status", Column::Str(status));
+    table.push("satisfaction", Column::Float(satisfaction));
+    table.push("literacy", Column::Float(literacy));
+    table
+}
+
 fn locations_table(
     tape: &Tape,
     slugs: &HashMap<i64, String>,
@@ -704,6 +753,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
 
     let located = locations_table(&locations, &slugs, &pops);
     let location_variables = location_variables_table(&locations);
+    let pops_rows = pops_table(&locations, &pops);
     let (languages, cultures) = language_tables(body, &sections)?;
     let roads = roads_table(body, &sections)?;
     let (markets_table, goods_table) = markets_tables(&markets, &slugs);
@@ -763,6 +813,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("languages", languages),
             ("cultures", cultures),
             ("roads", roads),
+            ("pops", pops_rows),
         ],
         countries,
         provinces,

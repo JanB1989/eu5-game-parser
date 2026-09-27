@@ -54,6 +54,9 @@ pub fn top_level(buf: &[u8]) -> Result<Vec<(String, usize, usize, bool)>> {
 }
 
 fn normal_key(key: &str) -> String {
+    if key.starts_with('{') {
+        return "{block}".into();
+    }
     let digits = key.trim_start_matches('-');
     if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
         "*".into()
@@ -132,7 +135,10 @@ pub fn schema(buf: &[u8]) -> Result<BTreeMap<String, Field>> {
                     record(&mut fields, &key, "block", "");
                     walk(&tape, tape.root, &key, 1, &mut fields);
                 }
-                Err(_) => record(&mut fields, &key, "unparsed", &format!("{} MB", (end - start) / 1_000_000)),
+                Err(error) => {
+                    eprintln!("eu5save schema: section {key} not parsed: {error:#}");
+                    record(&mut fields, &key, "unparsed", &format!("{} MB", (end - start) / 1_000_000));
+                }
             }
         } else {
             let text = String::from_utf8_lossy(&buf[start..end]).into_owned();

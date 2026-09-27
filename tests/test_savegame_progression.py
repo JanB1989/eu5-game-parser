@@ -667,7 +667,9 @@ provinces={ database={ 5={ province_definition=uppland_province } } }
     assert tables.countries.height == 1
     assert tables.countries.item(0, "country_tag") == "SWE"
     assert tables.countries.item(0, "gold") == 33
-    assert tables.population.is_empty()
+    # the engine's pops table: one row per pop listed by a location
+    assert tables.population.height == 3
+    assert set(tables.population["location_slug"]) == {"stockholm", "norrtalje"}
 
 
 def test_lightweight_country_table_reads_subject_dependencies(tmp_path: Path) -> None:

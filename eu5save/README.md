@@ -106,8 +106,8 @@ counts, or `error` with `transient`). Without `--game-data` only the raw tables 
 ## Field index
 
 `SAVE_SCHEMA.tsv` is every field path of the saves with counts, kinds and one example, so nobody has to open a
-save to see what it stores. `eu5save schema SAVE...` walks all top-level sections (the `population` section does
-not fit the tape grammar and shows as unparsed); `uv run python -m eu5gameparser.savegame.schema_index SAVE...`
+save to see what it stores. `eu5save schema SAVE...` walks all top-level sections (block keys such as
+`{ demand=pop_demand }={ ... }` in `population` show as `{block}`); `uv run python -m eu5gameparser.savegame.schema_index SAVE...`
 collapses data keys and writes the TSV with the game version and a timestamp in its header. Regenerate after a
 game patch from a few saves spread over the timeline.
 
@@ -120,6 +120,8 @@ game patch from a few saves spread over the timeline.
 - `locations` carries `market_access`, `market_attraction` (to the current market, value of the last monthly tick),
   `second_best_market_access` (to `second_best_market_id`, the market with the highest access) and `language`
   (dominant language); `markets` carries `language` (the market language). See constructor `docs/market_rulebook.md`.
+- `pops` (pop_id, location_id, pop_type, size, culture_id, religion_id, estate, status, satisfaction, literacy):
+  every pop a location lists; `load_savegame_tables` returns it as `population` with slug and culture key.
 - `languages` (language, power: `language_manager.power`, 0..1 relative to the top language) and `cultures`
   (culture_id, culture, language: the culture's language or dialect key; dialects belong to the language whose
   block defines them in `in_game/common/languages`).
