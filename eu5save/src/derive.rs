@@ -23,6 +23,7 @@ pub fn finish(mut extracted: Extracted, game: &GameData) -> Vec<(&'static str, T
         extracted.tables.remove(at).1
     };
     let metadata = take("metadata");
+    let location_variables = take("location_variables");
     let countries_raw = take("countries_raw");
     let subjects_raw = take("subjects_raw");
     let locations = finish_locations(take("locations_raw"), &extracted.countries, &extracted.provinces, &game.hierarchy);
@@ -50,6 +51,7 @@ pub fn finish(mut extracted: Extracted, game: &GameData) -> Vec<(&'static str, T
         ("production_method_good_flows", flows),
         ("production_method_population_flows", population),
         ("accounting_checks", accounting),
+        ("location_variables", location_variables),
     ]
 }
 

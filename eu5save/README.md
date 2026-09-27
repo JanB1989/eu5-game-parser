@@ -103,6 +103,16 @@ eu5save extract --out DIR [--jobs N] [--game-data game_data.json] SAVE...
 One JSON line per save on stdout (`ok`, `date`, `playthrough_id`, `seconds`, per-phase `timings`, row
 counts, or `error` with `transient`). Without `--game-data` only the raw tables are written.
 
+## Script variables and market fields
+
+-  (location_id, name, value): every script variable whose flag starts with  in a location
+  block (), decoded from the save fixed point (identity / 100000, negatives wrap as unsigned 64 bit). A
+  console script that sets  location variables before a save thus lands in a table (measuring kits:
+  constructor , ).
+-  carries ,  (to the current market, value of the last monthly tick),
+   (to , the market with the highest access) and 
+  (dominant language);  carries  (the market language). See constructor .
+
 ## Adding a field
 
 1. Read it in `extract.rs` (`tape.to_float(data, b"field")` etc. — use the `Tape` helpers, they carry the

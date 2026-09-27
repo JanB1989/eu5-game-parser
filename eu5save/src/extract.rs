@@ -181,6 +181,63 @@ struct LocationsOut {
     market_by_location: HashMap<i64, i64>,
 }
 
+/// Script variables with a `pp_` flag in a location's `variables` block: (flag, identity / 1e5).
+/// The save writes values as unsigned 64-bit fixed point, so negatives wrap around.
+fn collect_pp_variables(tape: &Tape, node: NodeId, out: &mut Vec<(String, f64)>) {
+    if !tape.is_block(node) {
+        return;
+    }
+    let block = Some(node);
+    if let Some(flag) = tape.scalar_string(block, b"flag") {
+        if flag.starts_with("pp_") {
+            let identity = tape
+                .first_block(block, b"data")
+                .and_then(|d| tape.first(d, b"identity"))
+                .and_then(|id| match tape.nodes[id as usize] {
+                    crate::tape::Node::Scalar(span) => tape.text(span).parse::<u64>().ok(),
+                    _ => None,
+                });
+            if let Some(v) = identity {
+                out.push((flag, (v as i64) as f64 / 100000.0));
+            }
+        }
+        return;
+    }
+    for entry in tape.entries(node) {
+        collect_pp_variables(tape, entry.value, out);
+    }
+    for item in tape.items(node) {
+        collect_pp_variables(tape, *item, out);
+    }
+}
+
+fn location_variables_table(tape: &Tape) -> Table {
+    let mut loc = Vec::new();
+    let mut name = Vec::new();
+    let mut value = Vec::new();
+    if let Some(locations) = tape.first_block(Some(tape.root), b"locations") {
+        for entry in tape.entries(locations) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let Some(location_id) = key_int(tape, entry.key) else { continue };
+            let Some(vars) = tape.first_block(Some(entry.value), b"variables") else { continue };
+            let mut out = Vec::new();
+            collect_pp_variables(tape, vars, &mut out);
+            for (flag, v) in out {
+                loc.push(Some(location_id));
+                name.push(Some(flag));
+                value.push(Some(v));
+            }
+        }
+    }
+    let mut table = Table::new();
+    table.push("location_id", Column::Int(loc));
+    table.push("name", Column::Str(name));
+    table.push("value", Column::Float(value));
+    table
+}
+
 fn locations_table(
     tape: &Tape,
     slugs: &HashMap<i64, String>,
@@ -195,6 +252,10 @@ fn locations_table(
     let mut controller = Vec::new();
     let mut market = Vec::new();
     let mut second_market = Vec::new();
+    let mut market_access = Vec::new();
+    let mut market_attraction = Vec::new();
+    let mut second_market_access = Vec::new();
+    let mut language = Vec::new();
     let mut province = Vec::new();
     let mut development = Vec::new();
     let mut control = Vec::new();
@@ -230,6 +291,10 @@ fn locations_table(
             controller.push(tape.to_int(data, b"controller"));
             market.push(market_id);
             second_market.push(tape.to_int(data, b"second_best_market"));
+            market_access.push(tape.to_float(data, b"market_access"));
+            market_attraction.push(tape.to_float(data, b"market_attraction"));
+            second_market_access.push(tape.to_float(data, b"second_best_market_access"));
+            language.push(tape.scalar_string(data, b"language"));
             province.push(tape.to_int(data, b"province"));
             development.push(tape.to_float(data, b"development"));
             control.push(tape.to_float(data, b"control"));
@@ -257,6 +322,10 @@ fn locations_table(
     table.push("controller", Column::Int(controller));
     table.push("market_id", Column::Int(market));
     table.push("second_best_market_id", Column::Int(second_market));
+    table.push("market_access", Column::Float(market_access));
+    table.push("market_attraction", Column::Float(market_attraction));
+    table.push("second_best_market_access", Column::Float(second_market_access));
+    table.push("language", Column::Str(language));
     table.push("province", Column::Int(province));
     table.push("development", Column::Float(development));
     table.push("control", Column::Float(control));
@@ -303,6 +372,7 @@ fn markets_tables(tape: &Tape, slugs: &HashMap<i64, String>) -> (Table, Table) {
     let mut market_id = Vec::new();
     let mut center = Vec::new();
     let mut center_slug = Vec::new();
+    let mut market_language = Vec::new();
     let mut market_floats: Vec<Vec<Option<f64>>> = vec![Vec::new(); float_fields.len()];
     let mut g_market = Vec::new();
     let mut g_slug = Vec::new();
@@ -323,6 +393,7 @@ fn markets_tables(tape: &Tape, slugs: &HashMap<i64, String>) -> (Table, Table) {
             market_id.push(Some(id));
             center.push(center_id);
             center_slug.push(slug.clone());
+            market_language.push(tape.scalar_string(market, b"language"));
             for (column, (_, key)) in market_floats.iter_mut().zip(float_fields.iter()) {
                 column.push(tape.to_float(market, key));
             }
@@ -372,6 +443,7 @@ fn markets_tables(tape: &Tape, slugs: &HashMap<i64, String>) -> (Table, Table) {
     markets.push("market_id", Column::Int(market_id));
     markets.push("center_location_id", Column::Int(center));
     markets.push("market_center_slug", Column::Str(center_slug));
+    markets.push("language", Column::Str(market_language));
     for ((name, _), column) in float_fields.iter().zip(market_floats) {
         markets.push(name, Column::Float(column));
     }
@@ -553,6 +625,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
     slug_table.push("slug", Column::Str(slug_values));
 
     let located = locations_table(&locations, &slugs, &pops);
+    let location_variables = location_variables_table(&locations);
     let (markets_table, goods_table) = markets_tables(&markets, &slugs);
     let buildings_table = buildings_table(&buildings, &slugs, &located.market_by_location);
 
@@ -606,6 +679,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("markets_raw", markets_table),
             ("market_goods_raw", goods_table),
             ("buildings_raw", buildings_table),
+            ("location_variables", location_variables),
         ],
         countries,
         provinces,
