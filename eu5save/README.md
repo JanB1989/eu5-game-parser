@@ -103,6 +103,12 @@ eu5save extract --out DIR [--jobs N] [--game-data game_data.json] SAVE...
 One JSON line per save on stdout (`ok`, `date`, `playthrough_id`, `seconds`, per-phase `timings`, row
 counts, or `error` with `transient`). Without `--game-data` only the raw tables are written.
 
+## Quick questions (eu5q)
+
+The package script eu5q (eu5gameparser/savegame/quick.py) caches the engine output per save and the game data per
+mod state, then evaluates one Polars expression over the tables: about 8 s for the first question on a save,
+about 1 s after. See the module docstring.
+
 ## Field index
 
 `SAVE_SCHEMA.tsv` is every field path of the saves with counts, kinds and one example, so nobody has to open a

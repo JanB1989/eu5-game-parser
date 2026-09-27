@@ -17,7 +17,7 @@ use crate::tape::{NodeId, Tape};
 pub const TARGET_SECTIONS: [&str; 4] = ["metadata", "market_manager", "locations", "building_manager"];
 pub const REFERENCE_SECTIONS: [&str; 4] = ["population", "countries", "provinces", "diplomacy_manager"];
 /// Small optional sections (languages and cultures; older saves may lack them).
-pub const LANGUAGE_SECTIONS: [&str; 3] = ["language_manager", "culture_manager", "road_network"];
+pub const LANGUAGE_SECTIONS: [&str; 4] = ["language_manager", "culture_manager", "road_network", "religion_manager"];
 pub const POP_TYPES: [&str; 8] = ["nobles", "clergy", "burghers", "laborers", "soldiers", "peasants", "slaves", "tribesmen"];
 
 const RESERVED_BUILDING_KEYS: &[&[u8]] = &[
@@ -355,6 +355,33 @@ fn pops_table(tape: &Tape, pops: &HashMap<i64, Pop>) -> Table {
     table.push("satisfaction", Column::Float(satisfaction));
     table.push("literacy", Column::Float(literacy));
     table
+}
+
+/// `religion_manager.database`: religion_id, religion (definition key), group.
+fn religions_table(body: &[u8], sections: &HashMap<String, SectionValue>) -> Result<Table> {
+    let mut id = Vec::new();
+    let mut religion = Vec::new();
+    let mut group = Vec::new();
+    if let Some(SectionValue::Block { start, end }) = sections.get("religion_manager") {
+        let tape = Tape::parse(body, *start, *end).context("parsing section religion_manager")?;
+        if let Some(database) = tape.first_block(Some(tape.root), b"database") {
+            for entry in tape.entries(database) {
+                if !tape.is_block(entry.value) {
+                    continue;
+                }
+                let Some(key) = key_int(&tape, entry.key) else { continue };
+                let block = Some(entry.value);
+                id.push(Some(key));
+                religion.push(tape.scalar_string(block, b"definition"));
+                group.push(tape.scalar_string(block, b"group"));
+            }
+        }
+    }
+    let mut table = Table::new();
+    table.push("religion_id", Column::Int(id));
+    table.push("religion", Column::Str(religion));
+    table.push("group", Column::Str(group));
+    Ok(table)
 }
 
 fn locations_table(
@@ -756,6 +783,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
     let pops_rows = pops_table(&locations, &pops);
     let (languages, cultures) = language_tables(body, &sections)?;
     let roads = roads_table(body, &sections)?;
+    let religions = religions_table(body, &sections)?;
     let (markets_table, goods_table) = markets_tables(&markets, &slugs);
     let buildings_table = buildings_table(&buildings, &slugs, &located.market_by_location);
 
@@ -814,6 +842,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("cultures", cultures),
             ("roads", roads),
             ("pops", pops_rows),
+            ("religions", religions),
         ],
         countries,
         provinces,

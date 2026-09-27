@@ -349,7 +349,16 @@ def _pops(base: Path, locations: pl.DataFrame, fallback: pl.DataFrame) -> pl.Dat
     cultures = _cultures(base, pl.DataFrame())
     if not cultures.is_empty():
         pops = pops.join(cultures.select("culture_id", "culture"), on="culture_id", how="left")
+    religions = _religions(base, pl.DataFrame())
+    if not religions.is_empty():
+        pops = pops.join(religions.select("religion_id", "religion"), on="religion_id", how="left")
     return pops
+
+
+def _religions(base: Path, fallback: pl.DataFrame) -> pl.DataFrame:
+    """religion_manager: religion_id, religion (definition key), group."""
+    path = base / "religions.parquet"
+    return pl.read_parquet(path) if path.exists() else fallback
 
 
 def assemble_engine_output(
@@ -404,7 +413,7 @@ def assemble_engine_output(
         population=_pops(base, locations, extended["population"]),
         provinces=extended["provinces"],
         cultures=_cultures(base, extended["cultures"]),
-        religions=extended["religions"],
+        religions=_religions(base, extended["religions"]),
         estates=extended["estates"],
         loans=extended["loans"],
         characters=extended["characters"],

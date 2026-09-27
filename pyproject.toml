@@ -23,6 +23,7 @@ dev = [
 
 [project.scripts]
 eu5parse = "eu5gameparser.cli:app"
+eu5q = "eu5gameparser.savegame.quick:main"
 
 [build-system]
 requires = ["uv_build>=0.9.24,<0.10.0"]
