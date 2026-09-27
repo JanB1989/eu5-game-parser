@@ -112,6 +112,9 @@ counts, or `error` with `transient`). Without `--game-data` only the raw tables 
 - `locations` carries `market_access`, `market_attraction` (to the current market, value of the last monthly tick),
   `second_best_market_access` (to `second_best_market_id`, the market with the highest access) and `language`
   (dominant language); `markets` carries `language` (the market language). See constructor `docs/market_rulebook.md`.
+- `languages` (language, power: `language_manager.power`, 0..1 relative to the top language) and `cultures`
+  (culture_id, culture, language: the culture's language or dialect key; dialects belong to the language whose
+  block defines them in `in_game/common/languages`).
 
 ## Adding a field
 
