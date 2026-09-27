@@ -695,6 +695,50 @@ fn buildings_table(tape: &Tape, slugs: &HashMap<i64, String>, market_by_location
     table
 }
 
+/// One row per entry of a country's AI building queue, in queue order (`position`). `utility` is the raw save
+/// value (an integer; its scale is not known yet).
+fn building_candidates_table(tape: &Tape) -> Table {
+    let (mut country, mut kind, mut location, mut location_to) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut utility, mut iteration, mut rank, mut road, mut position) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    if let Some(database) = tape.first_block(Some(tape.root), b"database") {
+        for entry in tape.entries(database) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let Some(country_id) = key_int(tape, entry.key) else { continue };
+            let memory = tape.first_block(Some(entry.value), b"ai_memory");
+            let Some(candidates) = tape.first_block(memory, b"building_candidates") else { continue };
+            for (i, item) in tape.items(candidates).iter().enumerate() {
+                if !tape.is_block(*item) {
+                    continue;
+                }
+                let d = Some(*item);
+                country.push(Some(country_id));
+                kind.push(tape.scalar_string(d, b"building_type"));
+                location.push(tape.to_int(d, b"location"));
+                location_to.push(tape.to_int(d, b"location_to"));
+                utility.push(tape.to_int(d, b"utility"));
+                iteration.push(tape.to_int(d, b"iteration"));
+                rank.push(tape.scalar_string(d, b"rank"));
+                road.push(tape.scalar_string(d, b"road_type"));
+                position.push(Some(i as i64));
+            }
+        }
+    }
+    let mut table = Table::new();
+    table.push("country_id", Column::Int(country));
+    table.push("building_type", Column::Str(kind));
+    table.push("location_id", Column::Int(location));
+    table.push("location_to", Column::Int(location_to));
+    table.push("utility", Column::Int(utility));
+    table.push("iteration", Column::Int(iteration));
+    table.push("rank", Column::Str(rank));
+    table.push("road_type", Column::Str(road));
+    table.push("position", Column::Int(position));
+    table
+}
+
 fn section_block<'a>(sections: &HashMap<String, SectionValue>, key: &str) -> Result<(usize, usize)> {
     match sections.get(key) {
         Some(SectionValue::Block { start, end }) => Ok((*start, *end)),
@@ -757,6 +801,11 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
     );
     let (metadata, locations, markets, buildings) = (metadata?, locations?, markets?, buildings?);
     timings.push(("parse", clock.elapsed().as_secs_f64()));
+
+    // AI building candidates (countries.database.*.ai_memory.building_candidates), parsed on their own tape
+    let clock = std::time::Instant::now();
+    let building_candidates = building_candidates_table(&parse("countries")?);
+    timings.push(("building_candidates", clock.elapsed().as_secs_f64()));
 
     let clock = std::time::Instant::now();
     // metadata and the location slugs (compatibility.locations, 1-based)
@@ -843,6 +892,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("subjects_raw", subjects_table),
             ("provinces_raw", provinces_table),
             ("province_food", province_food_table),
+            ("building_candidates", building_candidates),
             ("locations_raw", located.table),
             ("markets_raw", markets_table),
             ("market_goods_raw", goods_table),
