@@ -697,11 +697,11 @@ fn buildings_table(tape: &Tape, slugs: &HashMap<i64, String>, market_by_location
 
 /// One row per entry of a country's AI building queue, in queue order (`position`). `utility` is the raw save
 /// value (an integer; its scale is not known yet).
-fn building_candidates_table(tape: &Tape) -> Table {
+fn building_candidates_table(tape: Option<&Tape>) -> Table {
     let (mut country, mut kind, mut location, mut location_to) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (mut utility, mut iteration, mut rank, mut road, mut position) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    if let Some(database) = tape.first_block(Some(tape.root), b"database") {
+    if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
         for entry in tape.entries(database) {
             if !tape.is_block(entry.value) {
                 continue;
@@ -804,7 +804,11 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
 
     // AI building candidates (countries.database.*.ai_memory.building_candidates), parsed on their own tape
     let clock = std::time::Instant::now();
-    let building_candidates = building_candidates_table(&parse("countries")?);
+    // optional: small test saves have no countries section
+    let building_candidates = match sections.contains_key("countries") {
+        true => building_candidates_table(Some(&parse("countries")?)),
+        false => building_candidates_table(None),
+    };
     timings.push(("building_candidates", clock.elapsed().as_secs_f64()));
 
     let clock = std::time::Instant::now();
