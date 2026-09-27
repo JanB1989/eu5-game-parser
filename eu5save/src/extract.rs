@@ -18,6 +18,8 @@ pub const TARGET_SECTIONS: [&str; 4] = ["metadata", "market_manager", "locations
 pub const REFERENCE_SECTIONS: [&str; 4] = ["population", "countries", "provinces", "diplomacy_manager"];
 /// Small optional sections (languages and cultures; older saves may lack them).
 pub const LANGUAGE_SECTIONS: [&str; 4] = ["language_manager", "culture_manager", "road_network", "religion_manager"];
+/// Optional sections read for the AI building study (constructions in progress).
+pub const AI_SECTIONS: [&str; 1] = ["construction_manager"];
 pub const POP_TYPES: [&str; 8] = ["nobles", "clergy", "burghers", "laborers", "soldiers", "peasants", "slaves", "tribesmen"];
 
 const RESERVED_BUILDING_KEYS: &[&[u8]] = &[
@@ -739,6 +741,96 @@ fn building_candidates_table(tape: Option<&Tape>) -> Table {
     table
 }
 
+/// Per country: treasury, economy and the AI building queue timers (ai_memory.building_ai_next_update/clear).
+fn country_ai_table(tape: Option<&Tape>) -> Table {
+    let (mut id, mut gold, mut income, mut expense, mut debt) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut next_update, mut next_clear, mut queue_len) = (Vec::new(), Vec::new(), Vec::new());
+    if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
+        for entry in tape.entries(database) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let Some(country_id) = key_int(tape, entry.key) else { continue };
+            let d = Some(entry.value);
+            let economy = tape.first_block(d, b"economy");
+            let currency = tape.first_block(d, b"currency_data");
+            let memory = tape.first_block(d, b"ai_memory");
+            id.push(Some(country_id));
+            gold.push(tape.to_float(currency, b"gold"));
+            income.push(tape.to_float(economy, b"income"));
+            expense.push(tape.to_float(economy, b"expense"));
+            debt.push(tape.to_float(economy, b"total_debt"));
+            next_update.push(tape.to_int(memory, b"building_ai_next_update"));
+            next_clear.push(tape.to_int(memory, b"building_ai_next_clear"));
+            queue_len.push(Some(
+                tape.first_block(memory, b"building_candidates").map(|c| tape.items(c).len() as i64).unwrap_or(0),
+            ));
+        }
+    }
+    let mut table = Table::new();
+    table.push("country_id", Column::Int(id));
+    table.push("gold", Column::Float(gold));
+    table.push("income", Column::Float(income));
+    table.push("expense", Column::Float(expense));
+    table.push("total_debt", Column::Float(debt));
+    table.push("building_ai_next_update", Column::Int(next_update));
+    table.push("building_ai_next_clear", Column::Int(next_clear));
+    table.push("queue_len", Column::Int(queue_len));
+    table
+}
+
+/// One row per entry of construction_manager.database: buildings, roads, rank upgrades, units in progress.
+fn constructions_table(tape: Option<&Tape>) -> Table {
+    let (mut id, mut kind, mut building, mut country, mut estate) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut location, mut progress, mut total, mut count, mut price) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut road_type, mut road_target, mut rank, mut upgrade_rgo, mut gold_spent) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut demand = Vec::new();
+    if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
+        for entry in tape.entries(database) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let Some(cid) = key_int(tape, entry.key) else { continue };
+            let d = Some(entry.value);
+            id.push(Some(cid));
+            kind.push(tape.scalar_string(d, b"type"));
+            building.push(tape.to_int(d, b"building"));
+            country.push(tape.to_int(d, b"country"));
+            estate.push(tape.scalar_string(d, b"estate"));
+            location.push(tape.to_int(d, b"location"));
+            progress.push(tape.to_float(d, b"progress"));
+            total.push(tape.to_float(d, b"total"));
+            count.push(tape.to_int(d, b"count"));
+            price.push(tape.scalar_string(d, b"price"));
+            road_type.push(tape.scalar_string(d, b"road_type"));
+            road_target.push(tape.to_int(d, b"road_target"));
+            rank.push(tape.scalar_string(d, b"rank"));
+            upgrade_rgo.push(tape.to_bool(d, b"upgrade_rgo"));
+            gold_spent.push(tape.to_float(tape.first_block(d, b"actual_currency_spent"), b"gold"));
+            demand.push(tape.scalar_string(d, b"demand"));
+        }
+    }
+    let mut table = Table::new();
+    table.push("construction_id", Column::Int(id));
+    table.push("type", Column::Str(kind));
+    table.push("building_id", Column::Int(building));
+    table.push("country_id", Column::Int(country));
+    table.push("estate", Column::Str(estate));
+    table.push("location_id", Column::Int(location));
+    table.push("progress", Column::Float(progress));
+    table.push("total", Column::Float(total));
+    table.push("count", Column::Int(count));
+    table.push("price", Column::Str(price));
+    table.push("road_type", Column::Str(road_type));
+    table.push("road_target", Column::Int(road_target));
+    table.push("rank", Column::Str(rank));
+    table.push("upgrade_rgo", Column::Bool(upgrade_rgo));
+    table.push("gold_spent", Column::Float(gold_spent));
+    table.push("demand", Column::Str(demand));
+    table
+}
+
 fn section_block<'a>(sections: &HashMap<String, SectionValue>, key: &str) -> Result<(usize, usize)> {
     match sections.get(key) {
         Some(SectionValue::Block { start, end }) => Ok((*start, *end)),
@@ -762,6 +854,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
         .iter()
         .chain(REFERENCE_SECTIONS.iter())
         .chain(LANGUAGE_SECTIONS.iter())
+        .chain(AI_SECTIONS.iter())
         .copied()
         .collect();
     let sections = extract_top_level_sections(body, &keys)?;
@@ -804,10 +897,17 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
 
     // AI building candidates (countries.database.*.ai_memory.building_candidates), parsed on their own tape
     let clock = std::time::Instant::now();
-    // optional: small test saves have no countries section
-    let building_candidates = match sections.contains_key("countries") {
-        true => building_candidates_table(Some(&parse("countries")?)),
-        false => building_candidates_table(None),
+    // optional: small test saves have no countries or construction_manager section
+    let countries_tape = match sections.contains_key("countries") {
+        true => Some(parse("countries")?),
+        false => None,
+    };
+    let building_candidates = building_candidates_table(countries_tape.as_ref());
+    let country_ai = country_ai_table(countries_tape.as_ref());
+    drop(countries_tape);
+    let constructions = match sections.contains_key("construction_manager") {
+        true => constructions_table(Some(&parse("construction_manager")?)),
+        false => constructions_table(None),
     };
     timings.push(("building_candidates", clock.elapsed().as_secs_f64()));
 
@@ -897,6 +997,8 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("provinces_raw", provinces_table),
             ("province_food", province_food_table),
             ("building_candidates", building_candidates),
+            ("country_ai", country_ai),
+            ("constructions", constructions),
             ("locations_raw", located.table),
             ("markets_raw", markets_table),
             ("market_goods_raw", goods_table),
