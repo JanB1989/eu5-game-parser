@@ -540,6 +540,7 @@ def _locations_schema() -> dict[str, Any]:
         "market_attraction": pl.Float64,
         "second_best_market_access": pl.Float64,
         "language": pl.String,
+        "market_parent": pl.Int64,
         "development": pl.Float64,
         "control": pl.Float64,
         "tax": pl.Float64,

@@ -26,6 +26,7 @@ pub fn finish(mut extracted: Extracted, game: &GameData) -> Vec<(&'static str, T
     let location_variables = take("location_variables");
     let languages = take("languages");
     let cultures = take("cultures");
+    let roads = take("roads");
     let countries_raw = take("countries_raw");
     let subjects_raw = take("subjects_raw");
     let locations = finish_locations(take("locations_raw"), &extracted.countries, &extracted.provinces, &game.hierarchy);
@@ -56,6 +57,7 @@ pub fn finish(mut extracted: Extracted, game: &GameData) -> Vec<(&'static str, T
         ("location_variables", location_variables),
         ("languages", languages),
         ("cultures", cultures),
+        ("roads", roads),
     ]
 }
 

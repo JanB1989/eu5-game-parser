@@ -17,7 +17,7 @@ use crate::tape::{NodeId, Tape};
 pub const TARGET_SECTIONS: [&str; 4] = ["metadata", "market_manager", "locations", "building_manager"];
 pub const REFERENCE_SECTIONS: [&str; 4] = ["population", "countries", "provinces", "diplomacy_manager"];
 /// Small optional sections (languages and cultures; older saves may lack them).
-pub const LANGUAGE_SECTIONS: [&str; 2] = ["language_manager", "culture_manager"];
+pub const LANGUAGE_SECTIONS: [&str; 3] = ["language_manager", "culture_manager", "road_network"];
 pub const POP_TYPES: [&str; 8] = ["nobles", "clergy", "burghers", "laborers", "soldiers", "peasants", "slaves", "tribesmen"];
 
 const RESERVED_BUILDING_KEYS: &[&[u8]] = &[
@@ -282,6 +282,32 @@ fn language_tables(body: &[u8], sections: &HashMap<String, SectionValue>) -> Res
     Ok((languages, cultures))
 }
 
+/// `road_network.roads`: one row per road (from, to: location ids; type: road type key).
+fn roads_table(body: &[u8], sections: &HashMap<String, SectionValue>) -> Result<Table> {
+    let mut from = Vec::new();
+    let mut to = Vec::new();
+    let mut kind = Vec::new();
+    if let Some(SectionValue::Block { start, end }) = sections.get("road_network") {
+        let tape = Tape::parse(body, *start, *end).context("parsing section road_network")?;
+        if let Some(roads) = tape.first_block(Some(tape.root), b"roads") {
+            for item in tape.items(roads).iter().copied().chain(tape.entries(roads).iter().map(|e| e.value)) {
+                if !tape.is_block(item) {
+                    continue;
+                }
+                let block = Some(item);
+                from.push(tape.to_int(block, b"from"));
+                to.push(tape.to_int(block, b"to"));
+                kind.push(tape.scalar_string(block, b"type"));
+            }
+        }
+    }
+    let mut table = Table::new();
+    table.push("from", Column::Int(from));
+    table.push("to", Column::Int(to));
+    table.push("type", Column::Str(kind));
+    Ok(table)
+}
+
 fn locations_table(
     tape: &Tape,
     slugs: &HashMap<i64, String>,
@@ -300,6 +326,7 @@ fn locations_table(
     let mut market_attraction = Vec::new();
     let mut second_market_access = Vec::new();
     let mut language = Vec::new();
+    let mut market_parent = Vec::new();
     let mut province = Vec::new();
     let mut development = Vec::new();
     let mut control = Vec::new();
@@ -339,6 +366,7 @@ fn locations_table(
             market_attraction.push(tape.to_float(data, b"market_attraction"));
             second_market_access.push(tape.to_float(data, b"second_best_market_access"));
             language.push(tape.scalar_string(data, b"language"));
+            market_parent.push(tape.to_int(data, b"market_parent"));
             province.push(tape.to_int(data, b"province"));
             development.push(tape.to_float(data, b"development"));
             control.push(tape.to_float(data, b"control"));
@@ -370,6 +398,7 @@ fn locations_table(
     table.push("market_attraction", Column::Float(market_attraction));
     table.push("second_best_market_access", Column::Float(second_market_access));
     table.push("language", Column::Str(language));
+    table.push("market_parent", Column::Int(market_parent));
     table.push("province", Column::Int(province));
     table.push("development", Column::Float(development));
     table.push("control", Column::Float(control));
@@ -676,6 +705,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
     let located = locations_table(&locations, &slugs, &pops);
     let location_variables = location_variables_table(&locations);
     let (languages, cultures) = language_tables(body, &sections)?;
+    let roads = roads_table(body, &sections)?;
     let (markets_table, goods_table) = markets_tables(&markets, &slugs);
     let buildings_table = buildings_table(&buildings, &slugs, &located.market_by_location);
 
@@ -732,6 +762,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("location_variables", location_variables),
             ("languages", languages),
             ("cultures", cultures),
+            ("roads", roads),
         ],
         countries,
         provinces,
