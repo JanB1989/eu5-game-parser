@@ -16,6 +16,8 @@ use crate::tape::{NodeId, Tape};
 
 pub const TARGET_SECTIONS: [&str; 4] = ["metadata", "market_manager", "locations", "building_manager"];
 pub const REFERENCE_SECTIONS: [&str; 4] = ["population", "countries", "provinces", "diplomacy_manager"];
+/// Small optional sections (languages and cultures; older saves may lack them).
+pub const LANGUAGE_SECTIONS: [&str; 2] = ["language_manager", "culture_manager"];
 pub const POP_TYPES: [&str; 8] = ["nobles", "clergy", "burghers", "laborers", "soldiers", "peasants", "slaves", "tribesmen"];
 
 const RESERVED_BUILDING_KEYS: &[&[u8]] = &[
@@ -236,6 +238,48 @@ fn location_variables_table(tape: &Tape) -> Table {
     table.push("name", Column::Str(name));
     table.push("value", Column::Float(value));
     table
+}
+
+/// `language_manager.power` (language, power 0..1 relative to the top language) and `culture_manager.database`
+/// (culture_id, culture, language: the culture's language or dialect key as saved).
+fn language_tables(body: &[u8], sections: &HashMap<String, SectionValue>) -> Result<(Table, Table)> {
+    let mut language = Vec::new();
+    let mut power = Vec::new();
+    if let Some(SectionValue::Block { start, end }) = sections.get("language_manager") {
+        let tape = Tape::parse(body, *start, *end).context("parsing section language_manager")?;
+        if let Some(block) = tape.first_block(Some(tape.root), b"power") {
+            for entry in tape.entries(block) {
+                language.push(Some(tape.text(entry.key).into_owned()));
+                power.push(tape.scalar(entry.value).and_then(|v| v.to_float()));
+            }
+        }
+    }
+    let mut culture_id = Vec::new();
+    let mut culture = Vec::new();
+    let mut culture_language = Vec::new();
+    if let Some(SectionValue::Block { start, end }) = sections.get("culture_manager") {
+        let tape = Tape::parse(body, *start, *end).context("parsing section culture_manager")?;
+        if let Some(database) = tape.first_block(Some(tape.root), b"database") {
+            for entry in tape.entries(database) {
+                if !tape.is_block(entry.value) {
+                    continue;
+                }
+                let Some(id) = key_int(&tape, entry.key) else { continue };
+                let block = Some(entry.value);
+                culture_id.push(Some(id));
+                culture.push(tape.scalar_string(block, b"culture_definition"));
+                culture_language.push(tape.scalar_string(block, b"language"));
+            }
+        }
+    }
+    let mut languages = Table::new();
+    languages.push("language", Column::Str(language));
+    languages.push("power", Column::Float(power));
+    let mut cultures = Table::new();
+    cultures.push("culture_id", Column::Int(culture_id));
+    cultures.push("culture", Column::Str(culture));
+    cultures.push("language", Column::Str(culture_language));
+    Ok((languages, cultures))
 }
 
 fn locations_table(
@@ -562,7 +606,12 @@ fn raw_section<'a>(body: &'a [u8], sections: &HashMap<String, SectionValue>, key
 pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
     let mut timings = Vec::new();
     let clock = std::time::Instant::now();
-    let keys: Vec<&str> = TARGET_SECTIONS.iter().chain(REFERENCE_SECTIONS.iter()).copied().collect();
+    let keys: Vec<&str> = TARGET_SECTIONS
+        .iter()
+        .chain(REFERENCE_SECTIONS.iter())
+        .chain(LANGUAGE_SECTIONS.iter())
+        .copied()
+        .collect();
     let sections = extract_top_level_sections(body, &keys)?;
     timings.push(("sections", clock.elapsed().as_secs_f64()));
 
@@ -626,6 +675,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
 
     let located = locations_table(&locations, &slugs, &pops);
     let location_variables = location_variables_table(&locations);
+    let (languages, cultures) = language_tables(body, &sections)?;
     let (markets_table, goods_table) = markets_tables(&markets, &slugs);
     let buildings_table = buildings_table(&buildings, &slugs, &located.market_by_location);
 
@@ -680,6 +730,8 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("market_goods_raw", goods_table),
             ("buildings_raw", buildings_table),
             ("location_variables", location_variables),
+            ("languages", languages),
+            ("cultures", cultures),
         ],
         countries,
         provinces,
