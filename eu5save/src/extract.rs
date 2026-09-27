@@ -23,7 +23,7 @@ pub const POP_TYPES: [&str; 8] = ["nobles", "clergy", "burghers", "laborers", "s
 const RESERVED_BUILDING_KEYS: &[&[u8]] = &[
     b"type", b"building", b"location", b"level", b"max_level", b"employed", b"employment",
     b"employment_requirement", b"employment_requirement_status", b"name", b"owner", b"open", b"subsidized",
-    b"upkeep", b"last_months_profit", b"building_id", b"id",
+    b"upkeep", b"last_months_profit", b"establishment_progress", b"building_id", b"id",
 ];
 
 pub struct Extracted {
@@ -635,6 +635,7 @@ fn buildings_table(tape: &Tape, slugs: &HashMap<i64, String>, market_by_location
     let mut subsidized = Vec::new();
     let mut upkeep = Vec::new();
     let mut profit = Vec::new();
+    let mut establishment = Vec::new();
     let mut candidates = Vec::new();
     if let Some(database) = database {
         for entry in tape.entries(database) {
@@ -664,6 +665,7 @@ fn buildings_table(tape: &Tape, slugs: &HashMap<i64, String>, market_by_location
             subsidized.push(tape.to_bool(data, b"subsidized"));
             upkeep.push(tape.to_float(data, b"upkeep"));
             profit.push(tape.to_float(data, b"last_months_profit"));
+            establishment.push(tape.to_float(data, b"establishment_progress"));
             candidates.push(
                 tape.entries(entry.value)
                     .iter()
@@ -688,6 +690,7 @@ fn buildings_table(tape: &Tape, slugs: &HashMap<i64, String>, market_by_location
     table.push("subsidized", Column::Bool(subsidized));
     table.push("upkeep", Column::Float(upkeep));
     table.push("last_months_profit", Column::Float(profit));
+    table.push("establishment_progress", Column::Float(establishment));
     table.push("method_candidates", Column::StrList(candidates));
     table
 }
@@ -725,7 +728,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
         Tape::parse(body, start, end).with_context(|| format!("parsing section {key}"))
     };
     let clock = std::time::Instant::now();
-    let ((metadata, locations), ((markets, buildings), (pops, (countries, (provinces, subjects))))) = rayon::join(
+    let ((metadata, locations), ((markets, buildings), (pops, (countries, ((provinces, province_food), subjects))))) = rayon::join(
         || rayon::join(|| parse("metadata"), || parse("locations")),
         || {
             rayon::join(
@@ -738,7 +741,10 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
                                 || references::countries(patterns, raw_section(body, &sections, "countries")),
                                 || {
                                     rayon::join(
-                                        || references::provinces(patterns, raw_section(body, &sections, "provinces")),
+                                        || {
+                                            let section = raw_section(body, &sections, "provinces");
+                                            (references::provinces(patterns, section), references::province_food(patterns, section))
+                                        },
                                         || references::subjects(patterns, raw_section(body, &sections, "diplomacy_manager")),
                                     )
                                 },
@@ -824,6 +830,9 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
     let mut provinces_table = Table::new();
     provinces_table.push("province_id", Column::Int(provinces.iter().map(|p| Some(p.0)).collect()));
     provinces_table.push("province_definition", Column::Str(provinces.iter().map(|p| p.1.clone()).collect()));
+    let mut province_food_table = Table::new();
+    province_food_table.push("province_id", Column::Int(province_food.iter().map(|p| Some(p.0)).collect()));
+    province_food_table.push("max_food_value", Column::Float(province_food.iter().map(|p| p.1).collect()));
     timings.push(("tables", clock.elapsed().as_secs_f64()));
 
     Ok(Extracted {
@@ -833,6 +842,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("countries_raw", countries_table),
             ("subjects_raw", subjects_table),
             ("provinces_raw", provinces_table),
+            ("province_food", province_food_table),
             ("locations_raw", located.table),
             ("markets_raw", markets_table),
             ("market_goods_raw", goods_table),

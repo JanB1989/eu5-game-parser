@@ -574,6 +574,7 @@ def _buildings_schema() -> dict[str, Any]:
         "subsidized": pl.Boolean,
         "upkeep": pl.Float64,
         "last_months_profit": pl.Float64,
+        "establishment_progress": pl.Float64,
         "active_method_ids": pl.List(pl.String),
     }
 

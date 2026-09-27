@@ -30,7 +30,7 @@ const SCALAR_KEYS: &[&str] = &[
     "size", "type", "definition", "tag", "country_name", "name", "country_type", "level", "capital",
     "primary_culture", "primary_religion", "religion", "population", "gold", "stability", "prestige",
     "government_power", "purity", "righteousness", "expense", "loan_capacity", "coin_minting", "ADM", "MIL",
-    "first", "second", "province_definition", "culture", "estate", "status", "satisfaction", "literacy",
+    "first", "second", "province_definition", "max_food_value", "culture", "estate", "status", "satisfaction", "literacy",
 ];
 const BLOCK_KEYS: &[&str] = &[
     "currency_data", "economy", "score", "score_rating", "owned_locations", "controlled_locations", "core_locations",
@@ -332,6 +332,26 @@ pub fn provinces(p: &Patterns, section: Option<&[u8]>) -> Vec<(i64, Option<Strin
     let mut out: Vec<(i64, Option<String>)> = Vec::new();
     for (id, block) in p.id_blocks(database) {
         let value = p.first_scalar(block, "province_definition").map(text);
+        match position.get(&id) {
+            Some(&at) => out[at] = (id, value),
+            None => {
+                position.insert(id, out.len());
+                out.push((id, value));
+            }
+        }
+    }
+    out
+}
+
+/// Province id -> max_food_value (the province food capacity), last entry per id wins.
+pub fn province_food(p: &Patterns, section: Option<&[u8]>) -> Vec<(i64, Option<f64>)> {
+    let Some(database) = section.and_then(|s| p.database_body(s)) else {
+        return Vec::new();
+    };
+    let mut position: HashMap<i64, usize> = HashMap::new();
+    let mut out: Vec<(i64, Option<f64>)> = Vec::new();
+    for (id, block) in p.id_blocks(database) {
+        let value = p.first_scalar(block, "max_food_value").and_then(|v| text(v).parse::<f64>().ok());
         match position.get(&id) {
             Some(&at) => out[at] = (id, value),
             None => {
