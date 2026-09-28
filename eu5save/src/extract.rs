@@ -697,6 +697,34 @@ fn buildings_table(tape: &Tape, slugs: &HashMap<i64, String>, market_by_location
     table
 }
 
+/// One row per production method entry of a building with its saved `input` (the method's access to input goods,
+/// "Access to Input Goods" in the Amount Produced tooltip).
+fn building_method_inputs_table(tape: &Tape) -> Table {
+    let database = tape.first_block(Some(tape.root), b"database");
+    let (mut id, mut method, mut input) = (Vec::new(), Vec::new(), Vec::new());
+    if let Some(database) = database {
+        for entry in tape.entries(database) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let Some(building_id) = key_int(tape, entry.key) else { continue };
+            for e in tape.entries(entry.value) {
+                if RESERVED_BUILDING_KEYS.iter().any(|k| tape.key_is(e.key, k)) || !tape.is_block(e.value) {
+                    continue;
+                }
+                id.push(Some(building_id));
+                method.push(Some(tape.text(e.key).into_owned()));
+                input.push(tape.to_float(Some(e.value), b"input"));
+            }
+        }
+    }
+    let mut table = Table::new();
+    table.push("building_id", Column::Int(id));
+    table.push("method", Column::Str(method));
+    table.push("input", Column::Float(input));
+    table
+}
+
 /// One row per entry of a country's AI building queue, in queue order (`position`). `utility` is the raw save
 /// value (an integer; its scale is not known yet).
 fn building_candidates_table(tape: Option<&Tape>) -> Table {
@@ -1065,6 +1093,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
     let religions = religions_table(body, &sections)?;
     let (markets_table, goods_table) = markets_tables(&markets, &slugs);
     let buildings_table = buildings_table(&buildings, &slugs, &located.market_by_location);
+    let building_method_inputs = building_method_inputs_table(&buildings);
 
     let mut countries_table = Table::new();
     {
@@ -1134,6 +1163,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("markets_raw", markets_table),
             ("market_goods_raw", goods_table),
             ("buildings_raw", buildings_table),
+            ("building_method_inputs", building_method_inputs),
             ("location_variables", location_variables),
             ("languages", languages),
             ("cultures", cultures),
