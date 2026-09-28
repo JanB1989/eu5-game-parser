@@ -19,7 +19,7 @@ pub const REFERENCE_SECTIONS: [&str; 4] = ["population", "countries", "provinces
 /// Small optional sections (languages and cultures; older saves may lack them).
 pub const LANGUAGE_SECTIONS: [&str; 4] = ["language_manager", "culture_manager", "road_network", "religion_manager"];
 /// Optional sections read for the AI building study (constructions in progress).
-pub const AI_SECTIONS: [&str; 1] = ["construction_manager"];
+pub const AI_SECTIONS: [&str; 2] = ["construction_manager", "war_manager"];
 pub const POP_TYPES: [&str; 8] = ["nobles", "clergy", "burghers", "laborers", "soldiers", "peasants", "slaves", "tribesmen"];
 
 const RESERVED_BUILDING_KEYS: &[&[u8]] = &[
@@ -831,6 +831,41 @@ fn constructions_table(tape: Option<&Tape>) -> Table {
     table
 }
 
+/// One row per (war, participant) from war_manager.database.*.all[]: status Active/Left/..., original attacker.
+fn war_participants_table(tape: Option<&Tape>) -> Table {
+    let (mut war, mut country, mut status, mut attacker, mut start) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
+        for entry in tape.entries(database) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let Some(war_id) = key_int(tape, entry.key) else { continue };
+            let d = Some(entry.value);
+            let original_attacker = tape.to_int(d, b"original_attacker");
+            let start_date = tape.scalar_string(d, b"start_date");
+            let Some(all) = tape.first_block(d, b"all") else { continue };
+            for item in tape.items(all) {
+                if !tape.is_block(*item) {
+                    continue;
+                }
+                let p = Some(*item);
+                war.push(Some(war_id));
+                country.push(tape.to_int(p, b"country"));
+                status.push(tape.scalar_string(p, b"status"));
+                attacker.push(original_attacker);
+                start.push(start_date.clone());
+            }
+        }
+    }
+    let mut table = Table::new();
+    table.push("war_id", Column::Int(war));
+    table.push("country_id", Column::Int(country));
+    table.push("status", Column::Str(status));
+    table.push("original_attacker", Column::Int(attacker));
+    table.push("start_date", Column::Str(start));
+    table
+}
+
 fn section_block<'a>(sections: &HashMap<String, SectionValue>, key: &str) -> Result<(usize, usize)> {
     match sections.get(key) {
         Some(SectionValue::Block { start, end }) => Ok((*start, *end)),
@@ -905,6 +940,10 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
     let building_candidates = building_candidates_table(countries_tape.as_ref());
     let country_ai = country_ai_table(countries_tape.as_ref());
     drop(countries_tape);
+    let war_participants = match sections.contains_key("war_manager") {
+        true => war_participants_table(Some(&parse("war_manager")?)),
+        false => war_participants_table(None),
+    };
     let constructions = match sections.contains_key("construction_manager") {
         true => constructions_table(Some(&parse("construction_manager")?)),
         false => constructions_table(None),
@@ -999,6 +1038,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("building_candidates", building_candidates),
             ("country_ai", country_ai),
             ("constructions", constructions),
+            ("war_participants", war_participants),
             ("locations_raw", located.table),
             ("markets_raw", markets_table),
             ("market_goods_raw", goods_table),
