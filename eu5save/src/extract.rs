@@ -742,6 +742,32 @@ fn building_candidates_table(tape: Option<&Tape>) -> Table {
 }
 
 /// Per country: treasury, economy and the AI building queue timers (ai_memory.building_ai_next_update/clear).
+/// `countries.database.*.variables`: every `pp_*` script variable of a country (value as saved / 100000).
+fn country_variables_table(tape: Option<&Tape>) -> Table {
+    let (mut id, mut name, mut value) = (Vec::new(), Vec::new(), Vec::new());
+    if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
+        for entry in tape.entries(database) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let Some(country_id) = key_int(tape, entry.key) else { continue };
+            let Some(vars) = tape.first_block(Some(entry.value), b"variables") else { continue };
+            let mut out = Vec::new();
+            collect_pp_variables(tape, vars, &mut out);
+            for (flag, v) in out {
+                id.push(Some(country_id));
+                name.push(Some(flag));
+                value.push(Some(v));
+            }
+        }
+    }
+    let mut table = Table::new();
+    table.push("country_id", Column::Int(id));
+    table.push("name", Column::Str(name));
+    table.push("value", Column::Float(value));
+    table
+}
+
 fn country_ai_table(tape: Option<&Tape>) -> Table {
     let (mut id, mut gold, mut income, mut expense, mut debt) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (mut next_update, mut next_clear, mut queue_len) = (Vec::new(), Vec::new(), Vec::new());
@@ -989,6 +1015,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
     };
     let building_candidates = building_candidates_table(countries_tape.as_ref());
     let country_ai = country_ai_table(countries_tape.as_ref());
+    let country_variables = country_variables_table(countries_tape.as_ref());
     drop(countries_tape);
     let estates = match sections.contains_key("estate_manager") {
         true => estates_table(Some(&parse("estate_manager")?)),
@@ -1091,6 +1118,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("province_food", province_food_table),
             ("building_candidates", building_candidates),
             ("country_ai", country_ai),
+            ("country_variables", country_variables),
             ("constructions", constructions),
             ("war_participants", war_participants),
             ("estates", estates),
