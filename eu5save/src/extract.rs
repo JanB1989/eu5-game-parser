@@ -807,6 +807,8 @@ fn country_ai_table(tape: Option<&Tape>) -> Table {
     // Estate tax rates (economy.tax_rates.<estate>, 0..1).
     const ESTATES: [&str; 8] = ["crown", "nobles", "clergy", "burghers", "peasants", "tribes", "dhimmi", "cossacks"];
     let mut tax_rates: Vec<Vec<Option<f64>>> = vec![Vec::new(); ESTATES.len()];
+    // Current country rank = last entry of country_rank_history (rank_county, rank_duchy, rank_kingdom, rank_empire).
+    let mut country_rank = Vec::new();
     if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
         for entry in tape.entries(database) {
             if !tape.is_block(entry.value) {
@@ -822,6 +824,9 @@ fn country_ai_table(tape: Option<&Tape>) -> Table {
                 sliders[k].push(tape.to_float(maintenances, format!("{name}Maintenance").as_bytes()));
             }
             saving_mode.push(tape.scalar_string(memory, b"saving_mode"));
+            let history = tape.first_block(d, b"country_rank_history");
+            let last_rank = history.and_then(|h| tape.items(h).last().copied());
+            country_rank.push(tape.scalar_string(last_rank, b"country_rank"));
             let rates = tape.first_block(economy, b"tax_rates");
             for (k, name) in ESTATES.iter().enumerate() {
                 tax_rates[k].push(tape.to_float(rates, format!("{name}_estate").as_bytes()));
@@ -857,6 +862,7 @@ fn country_ai_table(tape: Option<&Tape>) -> Table {
     for (name, values) in SLIDERS.iter().zip(sliders) {
         table.push(&format!("slider_{}", name.to_lowercase()), Column::Float(values));
     }
+    table.push("country_rank", Column::Str(country_rank));
     for (name, values) in ESTATES.iter().zip(tax_rates) {
         table.push(&format!("tax_{name}"), Column::Float(values));
     }
