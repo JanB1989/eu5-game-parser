@@ -745,6 +745,7 @@ fn building_candidates_table(tape: Option<&Tape>) -> Table {
 fn country_ai_table(tape: Option<&Tape>) -> Table {
     let (mut id, mut gold, mut income, mut expense, mut debt) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (mut next_update, mut next_clear, mut queue_len) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut personality, mut loan_capacity, mut stability) = (Vec::new(), Vec::new(), Vec::new());
     if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
         for entry in tape.entries(database) {
             if !tape.is_block(entry.value) {
@@ -761,6 +762,9 @@ fn country_ai_table(tape: Option<&Tape>) -> Table {
             expense.push(tape.to_float(economy, b"expense"));
             debt.push(tape.to_float(economy, b"total_debt"));
             next_update.push(tape.to_int(memory, b"building_ai_next_update"));
+            personality.push(tape.scalar_string(d, b"ai_personality"));
+            loan_capacity.push(tape.to_float(economy, b"loan_capacity"));
+            stability.push(tape.to_float(d, b"stability"));
             next_clear.push(tape.to_int(memory, b"building_ai_next_clear"));
             queue_len.push(Some(
                 tape.first_block(memory, b"building_candidates").map(|c| tape.items(c).len() as i64).unwrap_or(0),
@@ -776,6 +780,9 @@ fn country_ai_table(tape: Option<&Tape>) -> Table {
     table.push("building_ai_next_update", Column::Int(next_update));
     table.push("building_ai_next_clear", Column::Int(next_clear));
     table.push("queue_len", Column::Int(queue_len));
+    table.push("ai_personality", Column::Str(personality));
+    table.push("loan_capacity", Column::Float(loan_capacity));
+    table.push("stability", Column::Float(stability));
     table
 }
 
