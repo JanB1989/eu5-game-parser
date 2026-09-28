@@ -30,10 +30,11 @@ const SCALAR_KEYS: &[&str] = &[
     "size", "type", "definition", "tag", "country_name", "name", "country_type", "level", "capital",
     "primary_culture", "primary_religion", "religion", "population", "gold", "stability", "prestige",
     "government_power", "purity", "righteousness", "expense", "loan_capacity", "coin_minting", "ADM", "MIL",
-    "first", "second", "province_definition", "max_food_value", "culture", "estate", "status", "satisfaction", "literacy",
+    "first", "second", "province_definition", "max_food_value", "current", "cached_food_change",
+    "cached_structural_food_change", "base_food_consumption", "food_growth_modifier", "culture", "estate", "status", "satisfaction", "literacy",
 ];
 const BLOCK_KEYS: &[&str] = &[
-    "currency_data", "economy", "score", "score_rating", "owned_locations", "controlled_locations", "core_locations",
+    "currency_data", "economy", "score", "score_rating", "food", "owned_locations", "controlled_locations", "core_locations",
 ];
 
 impl Patterns {
@@ -343,20 +344,40 @@ pub fn provinces(p: &Patterns, section: Option<&[u8]>) -> Vec<(i64, Option<Strin
     out
 }
 
-/// Province id -> max_food_value (the province food capacity), last entry per id wins.
-pub fn province_food(p: &Patterns, section: Option<&[u8]>) -> Vec<(i64, Option<f64>)> {
+/// Province food state, last entry per id wins.
+pub struct ProvinceFood {
+    pub id: i64,
+    pub max_food_value: Option<f64>,
+    pub food_current: Option<f64>,
+    pub cached_food_change: Option<f64>,
+    pub cached_structural_food_change: Option<f64>,
+    pub base_food_consumption: Option<f64>,
+    pub food_growth_modifier: Option<f64>,
+}
+
+/// Province id -> food capacity (max_food_value), stockpile (food.current), cached monthly changes, consumption.
+pub fn province_food(p: &Patterns, section: Option<&[u8]>) -> Vec<ProvinceFood> {
     let Some(database) = section.and_then(|s| p.database_body(s)) else {
         return Vec::new();
     };
+    let num = |block: &[u8], key: &str| p.first_scalar(block, key).and_then(|v| text(v).parse::<f64>().ok());
     let mut position: HashMap<i64, usize> = HashMap::new();
-    let mut out: Vec<(i64, Option<f64>)> = Vec::new();
+    let mut out: Vec<ProvinceFood> = Vec::new();
     for (id, block) in p.id_blocks(database) {
-        let value = p.first_scalar(block, "max_food_value").and_then(|v| text(v).parse::<f64>().ok());
+        let value = ProvinceFood {
+            id,
+            max_food_value: num(block, "max_food_value"),
+            food_current: p.first_block(block, "food").and_then(|f| num(f, "current")),
+            cached_food_change: num(block, "cached_food_change"),
+            cached_structural_food_change: num(block, "cached_structural_food_change"),
+            base_food_consumption: num(block, "base_food_consumption"),
+            food_growth_modifier: num(block, "food_growth_modifier"),
+        };
         match position.get(&id) {
-            Some(&at) => out[at] = (id, value),
+            Some(&at) => out[at] = value,
             None => {
                 position.insert(id, out.len());
-                out.push((id, value));
+                out.push(value);
             }
         }
     }

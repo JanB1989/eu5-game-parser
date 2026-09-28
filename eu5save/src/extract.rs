@@ -1104,8 +1104,16 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
     provinces_table.push("province_id", Column::Int(provinces.iter().map(|p| Some(p.0)).collect()));
     provinces_table.push("province_definition", Column::Str(provinces.iter().map(|p| p.1.clone()).collect()));
     let mut province_food_table = Table::new();
-    province_food_table.push("province_id", Column::Int(province_food.iter().map(|p| Some(p.0)).collect()));
-    province_food_table.push("max_food_value", Column::Float(province_food.iter().map(|p| p.1).collect()));
+    province_food_table.push("province_id", Column::Int(province_food.iter().map(|p| Some(p.id)).collect()));
+    province_food_table.push("max_food_value", Column::Float(province_food.iter().map(|p| p.max_food_value).collect()));
+    province_food_table.push("food_current", Column::Float(province_food.iter().map(|p| p.food_current).collect()));
+    province_food_table.push("cached_food_change", Column::Float(province_food.iter().map(|p| p.cached_food_change).collect()));
+    province_food_table.push(
+        "cached_structural_food_change",
+        Column::Float(province_food.iter().map(|p| p.cached_structural_food_change).collect()),
+    );
+    province_food_table.push("base_food_consumption", Column::Float(province_food.iter().map(|p| p.base_food_consumption).collect()));
+    province_food_table.push("food_growth_modifier", Column::Float(province_food.iter().map(|p| p.food_growth_modifier).collect()));
     timings.push(("tables", clock.elapsed().as_secs_f64()));
 
     Ok(Extracted {
