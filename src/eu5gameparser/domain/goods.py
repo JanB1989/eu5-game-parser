@@ -311,23 +311,12 @@ def _scalar_float(value: Value | None, default: float | None = None) -> float | 
 
 
 def _food_value(entry: MergedEntry) -> float | None:
+    # INJECT/TRY_INJECT replace `food`, they do not add to it: eu5.exe reads the last value (verified 2026-09-28,
+    # decompiled RGO food 0x400f540 and in-game food production of food-crop RGOs).
     values = entry.value.values("food")
     if not values:
         return None
-    if _has_injected_history(entry):
-        total = 0.0
-        has_food = False
-        for value in values:
-            scalar = _scalar(value)
-            if isinstance(scalar, int | float):
-                total += float(scalar)
-                has_food = True
-        return total if has_food else None
     return _scalar_float(values[-1])
-
-
-def _has_injected_history(entry: MergedEntry) -> bool:
-    return any(record.mode in {"INJECT", "TRY_INJECT"} for record in entry.source_history)
 
 
 def _scalar_list(value: Value | None) -> list[str]:

@@ -138,13 +138,13 @@ def test_mod_file_override_and_database_entry_modes(tmp_path: Path) -> None:
     assert "missing_try_replace" not in data.buildings["name"].to_list()
 
 
-def test_mod_injection_updates_goods_and_adds_food_values(tmp_path: Path) -> None:
+def test_mod_injection_updates_goods_and_replaces_food_values(tmp_path: Path) -> None:
     load_order = _load_order_file(tmp_path)
     data = load_goods_data(profile="merged_default", load_order_path=load_order)
 
     cotton = data.goods.filter(data.goods["name"] == "cotton").row(0, named=True)
     assert cotton["transport_cost"] == 0.2
-    assert cotton["food"] == 3.0
+    assert cotton["food"] == -5.0  # TRY_INJECT food = -5 replaces vanilla 8, as in the engine
     assert cotton["block_rgo_upgrade"] is False
     assert json.loads(cotton["demand_add"]) == {"peasants": 1.0}
     assert cotton["source_layer"] == "test_mod"
