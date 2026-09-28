@@ -19,7 +19,7 @@ pub const REFERENCE_SECTIONS: [&str; 4] = ["population", "countries", "provinces
 /// Small optional sections (languages and cultures; older saves may lack them).
 pub const LANGUAGE_SECTIONS: [&str; 4] = ["language_manager", "culture_manager", "road_network", "religion_manager"];
 /// Optional sections read for the AI building study (constructions in progress).
-pub const AI_SECTIONS: [&str; 2] = ["construction_manager", "war_manager"];
+pub const AI_SECTIONS: [&str; 3] = ["construction_manager", "war_manager", "estate_manager"];
 pub const POP_TYPES: [&str; 8] = ["nobles", "clergy", "burghers", "laborers", "soldiers", "peasants", "slaves", "tribesmen"];
 
 const RESERVED_BUILDING_KEYS: &[&[u8]] = &[
@@ -866,6 +866,49 @@ fn war_participants_table(tape: Option<&Tape>) -> Table {
     table
 }
 
+/// One row per estate (estate_manager.database): treasury, balance, satisfaction and the planned building/road.
+fn estates_table(tape: Option<&Tape>) -> Table {
+    let (mut id, mut country, mut kind, mut gold, mut balance) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut satisfaction, mut building, mut location, mut road) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut building_expense, mut invest_expense, mut taxable_income) = (Vec::new(), Vec::new(), Vec::new());
+    if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
+        for entry in tape.entries(database) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let Some(eid) = key_int(tape, entry.key) else { continue };
+            let d = Some(entry.value);
+            let last = tape.first_block(d, b"last_month");
+            id.push(Some(eid));
+            country.push(tape.to_int(d, b"country"));
+            kind.push(tape.scalar_string(d, b"estate_type"));
+            gold.push(tape.to_float(d, b"gold"));
+            balance.push(tape.to_float(d, b"balance"));
+            satisfaction.push(tape.to_float(d, b"satisfaction"));
+            building.push(tape.scalar_string(d, b"building"));
+            location.push(tape.to_int(d, b"location"));
+            road.push(tape.scalar_string(d, b"road_type"));
+            building_expense.push(tape.to_float(last, b"building_expense"));
+            invest_expense.push(tape.to_float(last, b"invest_expense"));
+            taxable_income.push(tape.to_float(last, b"taxable_income"));
+        }
+    }
+    let mut table = Table::new();
+    table.push("estate_id", Column::Int(id));
+    table.push("country_id", Column::Int(country));
+    table.push("estate_type", Column::Str(kind));
+    table.push("gold", Column::Float(gold));
+    table.push("balance", Column::Float(balance));
+    table.push("satisfaction", Column::Float(satisfaction));
+    table.push("planned_building", Column::Str(building));
+    table.push("planned_location", Column::Int(location));
+    table.push("planned_road", Column::Str(road));
+    table.push("building_expense", Column::Float(building_expense));
+    table.push("invest_expense", Column::Float(invest_expense));
+    table.push("taxable_income", Column::Float(taxable_income));
+    table
+}
+
 fn section_block<'a>(sections: &HashMap<String, SectionValue>, key: &str) -> Result<(usize, usize)> {
     match sections.get(key) {
         Some(SectionValue::Block { start, end }) => Ok((*start, *end)),
@@ -940,6 +983,10 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
     let building_candidates = building_candidates_table(countries_tape.as_ref());
     let country_ai = country_ai_table(countries_tape.as_ref());
     drop(countries_tape);
+    let estates = match sections.contains_key("estate_manager") {
+        true => estates_table(Some(&parse("estate_manager")?)),
+        false => estates_table(None),
+    };
     let war_participants = match sections.contains_key("war_manager") {
         true => war_participants_table(Some(&parse("war_manager")?)),
         false => war_participants_table(None),
@@ -1039,6 +1086,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("country_ai", country_ai),
             ("constructions", constructions),
             ("war_participants", war_participants),
+            ("estates", estates),
             ("locations_raw", located.table),
             ("markets_raw", markets_table),
             ("market_goods_raw", goods_table),

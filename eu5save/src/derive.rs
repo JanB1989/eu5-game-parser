@@ -34,6 +34,7 @@ pub fn finish(mut extracted: Extracted, game: &GameData) -> Vec<(&'static str, T
     let country_ai = take("country_ai");
     let constructions = take("constructions");
     let war_participants = take("war_participants");
+    let estates = take("estates");
     let countries_raw = take("countries_raw");
     let subjects_raw = take("subjects_raw");
     let locations = finish_locations(take("locations_raw"), &extracted.countries, &extracted.provinces, &game.hierarchy);
@@ -72,6 +73,7 @@ pub fn finish(mut extracted: Extracted, game: &GameData) -> Vec<(&'static str, T
         ("country_ai", country_ai),
         ("constructions", constructions),
         ("war_participants", war_participants),
+        ("estates", estates),
     ]
 }
 
