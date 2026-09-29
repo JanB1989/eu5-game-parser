@@ -62,6 +62,7 @@ def test_load_building_tables_from_synthetic_fixture() -> None:
     assert mason["effective_price"] == "mason_price"
     assert mason["effective_price_gold"] == 100.0
     assert mason["price_kind"] == "explicit"
+    assert mason["increase_per_level_cost"] == 0.25
     assert mason["unique_production_methods"] == [
         "stone_bricks",
         "clay_bricks",
@@ -86,7 +87,8 @@ def test_load_building_tables_from_synthetic_fixture() -> None:
     assert tool_guild["effective_price"] == "scripted_price"
     assert tool_guild["effective_price_gold"] == 125.0
     assert tool_guild["price_kind"] == "explicit"
-    bridge = data.buildings.filter(
+    assert tool_guild["increase_per_level_cost"] is None
+    bridge =data.buildings.filter(
         data.buildings["name"] == "bridge_infrastructure"
     ).row(0, named=True)
     assert bridge["price"] == "missing_price"

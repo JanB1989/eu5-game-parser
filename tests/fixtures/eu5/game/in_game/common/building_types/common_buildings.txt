@@ -3,6 +3,7 @@ mason = {
     pop_type = laborers
     employment_size = 2
     price = mason_price
+    increase_per_level_cost = 0.25
     category = basic_industry_category
     icon = mason
 

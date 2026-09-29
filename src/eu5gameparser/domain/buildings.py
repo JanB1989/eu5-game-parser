@@ -102,6 +102,9 @@ class Building:
     source_mod: str | None
     source_mode: str
     source_history: str
+    # each level past the first costs this share of the price more: level n = price x (1 + ipl x (n - 1));
+    # None when the building does not set it (the engine then adds nothing per level)
+    increase_per_level_cost: float | None = None
 
 
 @dataclass(frozen=True)
@@ -478,6 +481,7 @@ def _building_from_entry(
         source_mod=entry.source_mod,
         source_mode=entry.source_mode,
         source_history=entry.source_history_json(),
+        increase_per_level_cost=_scalar_float(_last(block, "increase_per_level_cost")),
     )
 
 
@@ -586,6 +590,7 @@ def _building_row(building: Building) -> dict[str, Any]:
         "employment_size": building.employment_size,
         "employment_size_key": building.employment_size_key,
         "max_levels": None if building.max_levels is None else str(building.max_levels),
+        "increase_per_level_cost": building.increase_per_level_cost,
         "obsolete_buildings": building.obsolete_buildings,
         "possible_production_methods": building.possible_production_methods,
         "unique_production_methods": building.unique_production_methods,
@@ -724,6 +729,7 @@ def _building_schema() -> dict[str, Any]:
         "employment_size": pl.Float64,
         "employment_size_key": pl.String,
         "max_levels": pl.String,
+        "increase_per_level_cost": pl.Float64,
         "obsolete_buildings": pl.List(pl.String),
         "possible_production_methods": pl.List(pl.String),
         "unique_production_methods": pl.List(pl.String),
