@@ -19,7 +19,14 @@ pub const REFERENCE_SECTIONS: [&str; 4] = ["population", "countries", "provinces
 /// Small optional sections (languages and cultures; older saves may lack them).
 pub const LANGUAGE_SECTIONS: [&str; 4] = ["language_manager", "culture_manager", "road_network", "religion_manager"];
 /// Optional sections read for the AI building study (constructions in progress).
-pub const AI_SECTIONS: [&str; 4] = ["construction_manager", "war_manager", "estate_manager", "disaster_manager"];
+pub const AI_SECTIONS: [&str; 6] = [
+    "construction_manager",
+    "war_manager",
+    "estate_manager",
+    "disaster_manager",
+    "trade_manager",
+    "trade_path_manager",
+];
 pub const POP_TYPES: [&str; 8] = ["nobles", "clergy", "burghers", "laborers", "soldiers", "peasants", "slaves", "tribesmen"];
 
 const RESERVED_BUILDING_KEYS: &[&[u8]] = &[
@@ -634,6 +641,43 @@ fn locations_table(
     LocationsOut { table, market_by_location }
 }
 
+/// One row per (market, country) merchant block (market_manager.database.*.merchant): trade capacity the country has
+/// in that market, how much of it its trades use, and its trade power.
+fn merchants_table(tape: &Tape) -> Table {
+    let (mut market, mut country, mut capacity, mut used) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut power, mut original_capacity, mut original_power) = (Vec::new(), Vec::new(), Vec::new());
+    if let Some(database) = tape.first_block(Some(tape.root), b"database") {
+        for entry in tape.entries(database) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let Some(id) = key_int(tape, entry.key) else { continue };
+            for m in tape.values(entry.value, b"merchant") {
+                if !tape.is_block(m) {
+                    continue;
+                }
+                let b = Some(m);
+                market.push(Some(id));
+                country.push(tape.to_int(b, b"country"));
+                capacity.push(tape.to_float(b, b"capacity"));
+                used.push(tape.to_float(b, b"used"));
+                power.push(tape.to_float(b, b"power"));
+                original_capacity.push(tape.to_float(b, b"original_capacity"));
+                original_power.push(tape.to_float(b, b"original_power"));
+            }
+        }
+    }
+    let mut table = Table::new();
+    table.push("market_id", Column::Int(market));
+    table.push("country_id", Column::Int(country));
+    table.push("capacity", Column::Float(capacity));
+    table.push("used", Column::Float(used));
+    table.push("power", Column::Float(power));
+    table.push("original_capacity", Column::Float(original_capacity));
+    table.push("original_power", Column::Float(original_power));
+    table
+}
+
 fn markets_tables(tape: &Tape, slugs: &HashMap<i64, String>) -> (Table, Table) {
     let database = tape.first_block(Some(tape.root), b"database");
     let float_fields: [(&str, &[u8]); 10] = [
@@ -1061,6 +1105,83 @@ fn constructions_table(tape: Option<&Tape>) -> Table {
     table
 }
 
+/// One row per trade (trade_manager.database), joined with its path (trade_path_manager.database): good, size,
+/// merchant capacity, power, cached profit per trade capacity, owning country, from/to market and path cost.
+fn trades_table(trades: Option<&Tape>, paths: Option<&Tape>) -> Table {
+    use std::collections::HashMap;
+    // path id -> (country, from market, to market, from location, to location, cost)
+    let mut path_info: HashMap<i64, (Option<i64>, Option<i64>, Option<i64>, Option<i64>, Option<i64>, Option<f64>)> = HashMap::new();
+    if let Some((tape, database)) = paths.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
+        for entry in tape.entries(database) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let Some(pid) = key_int(tape, entry.key) else { continue };
+            let d = Some(entry.value);
+            path_info.insert(
+                pid,
+                (
+                    tape.to_int(d, b"country"),
+                    tape.to_int(d, b"from"),
+                    tape.to_int(d, b"to"),
+                    tape.to_int(d, b"from_location"),
+                    tape.to_int(d, b"to_location"),
+                    tape.to_float(d, b"cost"),
+                ),
+            );
+        }
+    }
+    let (mut id, mut good, mut size, mut capacity, mut power) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut profit_tc, mut cached, mut effect, mut happened, mut path) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut country, mut from_m, mut to_m, mut from_l, mut to_l, mut cost) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    if let Some((tape, database)) = trades.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
+        for entry in tape.entries(database) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let Some(tid) = key_int(tape, entry.key) else { continue };
+            let d = Some(entry.value);
+            let p = tape.to_int(d, b"trade_path");
+            let info = p.and_then(|p| path_info.get(&p)).cloned().unwrap_or((None, None, None, None, None, None));
+            id.push(Some(tid));
+            good.push(tape.scalar_string(d, b"which"));
+            size.push(tape.to_float(d, b"size"));
+            capacity.push(tape.to_float(d, b"capacity"));
+            power.push(tape.to_float(d, b"power"));
+            profit_tc.push(tape.to_float(d, b"cached_profit_tc"));
+            cached.push(tape.to_float(d, b"cached"));
+            effect.push(tape.to_float(d, b"effect"));
+            happened.push(tape.scalar_string(d, b"happened"));
+            path.push(p);
+            country.push(info.0);
+            from_m.push(info.1);
+            to_m.push(info.2);
+            from_l.push(info.3);
+            to_l.push(info.4);
+            cost.push(info.5);
+        }
+    }
+    let mut table = Table::new();
+    table.push("trade_id", Column::Int(id));
+    table.push("good_id", Column::Str(good));
+    table.push("size", Column::Float(size));
+    table.push("capacity", Column::Float(capacity));
+    table.push("power", Column::Float(power));
+    table.push("cached_profit_tc", Column::Float(profit_tc));
+    table.push("cached", Column::Float(cached));
+    table.push("effect", Column::Float(effect));
+    table.push("happened", Column::Str(happened));
+    table.push("trade_path", Column::Int(path));
+    table.push("country_id", Column::Int(country));
+    table.push("from_market", Column::Int(from_m));
+    table.push("to_market", Column::Int(to_m));
+    table.push("from_location", Column::Int(from_l));
+    table.push("to_location", Column::Int(to_l));
+    table.push("path_cost", Column::Float(cost));
+    table
+}
+
 /// One row per (war, participant) from war_manager.database.*.all[]: status Active/Left/..., original attacker.
 fn war_participants_table(tape: Option<&Tape>) -> Table {
     let (mut war, mut country, mut status, mut attacker, mut start) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -1234,6 +1355,17 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
         true => war_participants_table(Some(&parse("war_manager")?)),
         false => war_participants_table(None),
     };
+    let trades = {
+        let trade_tape = match sections.contains_key("trade_manager") {
+            true => Some(parse("trade_manager")?),
+            false => None,
+        };
+        let path_tape = match sections.contains_key("trade_path_manager") {
+            true => Some(parse("trade_path_manager")?),
+            false => None,
+        };
+        trades_table(trade_tape.as_ref(), path_tape.as_ref())
+    };
     let constructions = match sections.contains_key("construction_manager") {
         true => constructions_table(Some(&parse("construction_manager")?)),
         false => constructions_table(None),
@@ -1277,6 +1409,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
     let roads = roads_table(body, &sections)?;
     let religions = religions_table(body, &sections)?;
     let (markets_table, goods_table) = markets_tables(&markets, &slugs);
+    let merchants = merchants_table(&markets);
     let buildings_table = buildings_table(&buildings, &slugs, &located.market_by_location);
     let building_method_inputs = building_method_inputs_table(&buildings);
 
@@ -1343,6 +1476,8 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("country_variables", country_variables),
             ("constructions", constructions),
             ("war_participants", war_participants),
+            ("trades", trades),
+            ("merchants", merchants),
             ("estates", estates),
             ("locations_raw", located.table),
             ("markets_raw", markets_table),
