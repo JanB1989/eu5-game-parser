@@ -19,7 +19,7 @@ pub const REFERENCE_SECTIONS: [&str; 4] = ["population", "countries", "provinces
 /// Small optional sections (languages and cultures; older saves may lack them).
 pub const LANGUAGE_SECTIONS: [&str; 4] = ["language_manager", "culture_manager", "road_network", "religion_manager"];
 /// Optional sections read for the AI building study (constructions in progress).
-pub const AI_SECTIONS: [&str; 3] = ["construction_manager", "war_manager", "estate_manager"];
+pub const AI_SECTIONS: [&str; 4] = ["construction_manager", "war_manager", "estate_manager", "disaster_manager"];
 pub const POP_TYPES: [&str; 8] = ["nobles", "clergy", "burghers", "laborers", "soldiers", "peasants", "slaves", "tribesmen"];
 
 const RESERVED_BUILDING_KEYS: &[&[u8]] = &[
@@ -263,6 +263,114 @@ fn location_war_table(tape: &Tape) -> Table {
     table.push("last_controller_change", Column::Str(changed));
     table.push("previous_controller", Column::Int(previous));
     table.push("looted", Column::Str(looted));
+    table
+}
+
+/// Last month's population change per location, pop type and cause
+/// (`population.pop_stats.<pop type>.changes.<cause>`, k people): Reproduction, Starvation, MigrationIn/Out,
+/// PromotionIn/Out, DemotionIn/Out, Assimilation, Conversion, LeviesIn/Out, SlaveTrade, Disease, Events, ...
+fn location_pop_changes_table(tape: &Tape) -> Table {
+    let (mut loc, mut pop_type, mut cause, mut amount) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    if let Some(locations) = tape.first_block(Some(tape.root), b"locations") {
+        for entry in tape.entries(locations) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let Some(location_id) = key_int(tape, entry.key) else { continue };
+            let population = tape.first_block(Some(entry.value), b"population");
+            let Some(pop_stats) = tape.first_block(population, b"pop_stats") else { continue };
+            for stat in tape.entries(pop_stats) {
+                if !tape.is_block(stat.value) {
+                    continue;
+                }
+                let Some(changes) = tape.first_block(Some(stat.value), b"changes") else { continue };
+                let kind = tape.text(stat.key).into_owned();
+                for change in tape.entries(changes) {
+                    let Some(value) = tape.scalar(change.value).and_then(|v| v.to_float()) else { continue };
+                    loc.push(Some(location_id));
+                    pop_type.push(Some(kind.clone()));
+                    cause.push(Some(tape.text(change.key).into_owned()));
+                    amount.push(Some(value));
+                }
+            }
+        }
+    }
+    let mut table = Table::new();
+    table.push("location_id", Column::Int(loc));
+    table.push("pop_type", Column::Str(pop_type));
+    table.push("cause", Column::Str(cause));
+    table.push("amount", Column::Float(amount));
+    table
+}
+
+/// Timed modifiers of every block in `database` (countries, provinces) or `locations` (locations), appended to
+/// `rows`: (scope, id, modifier, start_date, end_date, size). `timed_modifiers.timed_modifiers` is a list of blocks.
+fn timed_modifiers_rows(tape: &Tape, container: Option<NodeId>, scope: &str, rows: &mut TimedModifierRows) {
+    let Some(container) = container else { return };
+    for entry in tape.entries(container) {
+        if !tape.is_block(entry.value) {
+            continue;
+        }
+        let Some(owner_id) = key_int(tape, entry.key) else { continue };
+        let outer = tape.first_block(Some(entry.value), b"timed_modifiers");
+        let Some(list) = tape.first_block(outer, b"timed_modifiers") else { continue };
+        for item in tape.items(list) {
+            let d = Some(*item);
+            rows.scope.push(Some(scope.to_string()));
+            rows.id.push(Some(owner_id));
+            rows.modifier.push(tape.scalar_string(d, b"modifier"));
+            rows.start.push(tape.scalar_string(d, b"start_date"));
+            rows.end.push(tape.scalar_string(d, b"date"));
+            rows.size.push(tape.to_float(d, b"size"));
+        }
+    }
+}
+
+#[derive(Default)]
+struct TimedModifierRows {
+    scope: Vec<Option<String>>,
+    id: Vec<Option<i64>>,
+    modifier: Vec<Option<String>>,
+    start: Vec<Option<String>>,
+    end: Vec<Option<String>>,
+    size: Vec<Option<f64>>,
+}
+
+impl TimedModifierRows {
+    fn into_table(self) -> Table {
+        let mut table = Table::new();
+        table.push("scope", Column::Str(self.scope));
+        table.push("id", Column::Int(self.id));
+        table.push("modifier", Column::Str(self.modifier));
+        table.push("start_date", Column::Str(self.start));
+        table.push("end_date", Column::Str(self.end));
+        table.push("size", Column::Float(self.size));
+        table
+    }
+}
+
+/// `disaster_manager.database`: disaster_id, type, owner (country id), start, status.
+fn disasters_table(tape: Option<&Tape>) -> Table {
+    let (mut id, mut kind, mut owner, mut start, mut status) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
+        for entry in tape.entries(database) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let d = Some(entry.value);
+            id.push(key_int(tape, entry.key));
+            kind.push(tape.scalar_string(d, b"type"));
+            owner.push(tape.to_int(d, b"owner"));
+            start.push(tape.scalar_string(d, b"start"));
+            status.push(tape.scalar_string(d, b"status"));
+        }
+    }
+    let mut table = Table::new();
+    table.push("disaster_id", Column::Int(id));
+    table.push("type", Column::Str(kind));
+    table.push("owner", Column::Int(owner));
+    table.push("start", Column::Str(start));
+    table.push("status", Column::Str(status));
     table
 }
 
@@ -829,6 +937,7 @@ fn country_ai_table(tape: Option<&Tape>) -> Table {
     let mut sliders: Vec<Vec<Option<f64>>> = vec![Vec::new(); SLIDERS.len()];
     let mut saving_mode = Vec::new();
     let mut bankrupt = Vec::new();
+    let mut war_exhaustion = Vec::new();
     // Estate tax rates (economy.tax_rates.<estate>, 0..1).
     const ESTATES: [&str; 8] = ["crown", "nobles", "clergy", "burghers", "peasants", "tribes", "dhimmi", "cossacks"];
     let mut tax_rates: Vec<Vec<Option<f64>>> = vec![Vec::new(); ESTATES.len()];
@@ -870,6 +979,7 @@ fn country_ai_table(tape: Option<&Tape>) -> Table {
                 tape.first_block(memory, b"building_candidates").map(|c| tape.items(c).len() as i64).unwrap_or(0),
             ));
             bankrupt.push(tape.scalar_string(economy, b"bankrupt"));
+            war_exhaustion.push(tape.to_float(currency, b"war_exhaustion"));
         }
     }
     let mut table = Table::new();
@@ -887,6 +997,8 @@ fn country_ai_table(tape: Option<&Tape>) -> Table {
     table.push("saving_mode", Column::Str(saving_mode));
     // economy.bankrupt: date the current/last bankruptcy started (absent when never bankrupt).
     table.push("bankrupt", Column::Str(bankrupt));
+    // currency_data.war_exhaustion (0..20; vanilla war_exhaustion_impact: -0.05 %/yr population growth per point).
+    table.push("war_exhaustion", Column::Float(war_exhaustion));
     for (name, values) in SLIDERS.iter().zip(sliders) {
         table.push(&format!("slider_{}", name.to_lowercase()), Column::Float(values));
     }
@@ -1101,7 +1213,19 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
     let building_candidates = building_candidates_table(countries_tape.as_ref());
     let country_ai = country_ai_table(countries_tape.as_ref());
     let country_variables = country_variables_table(countries_tape.as_ref());
+    let mut timed = TimedModifierRows::default();
+    if let Some(t) = countries_tape.as_ref() {
+        timed_modifiers_rows(t, t.first_block(Some(t.root), b"database"), "country", &mut timed);
+    }
     drop(countries_tape);
+    if sections.contains_key("provinces") {
+        let t = parse("provinces")?;
+        timed_modifiers_rows(&t, t.first_block(Some(t.root), b"database"), "province", &mut timed);
+    }
+    let disasters = match sections.contains_key("disaster_manager") {
+        true => disasters_table(Some(&parse("disaster_manager")?)),
+        false => disasters_table(None),
+    };
     let estates = match sections.contains_key("estate_manager") {
         true => estates_table(Some(&parse("estate_manager")?)),
         false => estates_table(None),
@@ -1145,6 +1269,9 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
     let located = locations_table(&locations, &slugs, &pops);
     let location_variables = location_variables_table(&locations);
     let location_war = location_war_table(&locations);
+    let location_pop_changes = location_pop_changes_table(&locations);
+    timed_modifiers_rows(&locations, locations.first_block(Some(locations.root), b"locations"), "location", &mut timed);
+    let timed_modifiers = timed.into_table();
     let pops_rows = pops_table(&locations, &pops);
     let (languages, cultures) = language_tables(body, &sections)?;
     let roads = roads_table(body, &sections)?;
@@ -1224,6 +1351,9 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("building_method_inputs", building_method_inputs),
             ("location_variables", location_variables),
             ("location_war", location_war),
+            ("location_pop_changes", location_pop_changes),
+            ("timed_modifiers", timed_modifiers),
+            ("disasters", disasters),
             ("languages", languages),
             ("cultures", cultures),
             ("roads", roads),
@@ -1241,6 +1371,25 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timed_modifiers_rows_read_list_items() {
+        let text = b"{ database = { 5 = { timed_modifiers = { timed_modifiers = { { modifier = looted date = 1400.1.1 start_date = 1390.1.1 size = 1 } { modifier = x date = 9999.1.1 start_date = 1337.4.1 size = 0.5 } } } } 6 = { gold = 1 } } }";
+        let tape = Tape::parse(text, 0, text.len()).unwrap();
+        let mut rows = TimedModifierRows::default();
+        timed_modifiers_rows(&tape, tape.first_block(Some(tape.root), b"database"), "country", &mut rows);
+        assert_eq!(rows.modifier, vec![Some("looted".to_string()), Some("x".to_string())]);
+        assert_eq!(rows.size, vec![Some(1.0), Some(0.5)]);
+        assert_eq!(rows.into_table().rows(), 2);
+    }
+
+    #[test]
+    fn location_pop_changes_rows_per_pop_type_and_cause() {
+        let text = b"{ locations = { 7 = { population = { pop_stats = { peasants = { unemployed = 1.0 changes = { Starvation = -0.5 Reproduction = 0.25 } } laborers = { last = 0.1 } } } } 8 = { owner = 3 } } }";
+        let tape = Tape::parse(text, 0, text.len()).unwrap();
+        let table = location_pop_changes_table(&tape);
+        assert_eq!(table.rows(), 2);
+    }
 
     #[test]
     fn unemployed_peasants_include_assimilation_and_levies() {

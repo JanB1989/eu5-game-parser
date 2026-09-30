@@ -5,13 +5,14 @@
     uv run eu5q --tables                       # table names and columns
 
 Run it from the constructor (or pass --load-order). The save defaults to the newest file in the save folder; --save
-takes a name or a path. The engine's tables for a save are cached under ~/.cache/eu5save/quick/ (keyed by size and
-mtime), the parsed game data under ~/.cache/eu5save/game_data/ (keyed by the load order and the newest file in each
-mod folder), so the first question on a save takes about 2 s and every further one well under a second.
+takes a name or a path. The engine's tables for a save are cached under ~/.cache/eu5save/quick/ (keyed by size,
+mtime and the engine source time), the parsed game data under ~/.cache/eu5save/game_data/ (keyed by the load order
+and the newest file in each mod folder), so the first question on a save takes about 2 s and every further one well under a second.
 
 Tables (engine names; see eu5save/README.md and SAVE_SCHEMA.tsv): locations (with area/region/super_region),
 buildings (+ location hierarchy), markets, market_goods, market_food, rgo_flows, pops (+ location, culture,
-religion names), cultures, religions, languages, roads, location_variables, countries_raw, subjects_raw, ...
+religion names), cultures, religions, languages, roads, location_variables, countries_raw, subjects_raw,
+province_food, country_ai, location_war, location_pop_changes, timed_modifiers, disasters, ...
 """
 
 from __future__ import annotations
@@ -121,9 +122,15 @@ def load(save: str | Path | None = None, *, profile: str = "constructor",
          load_order: str | Path = "constructor.load_order.toml") -> Tables:
     path = _save_path(None if save is None else str(save))
     stat = path.stat()
-    folder = CACHE / "quick" / f"{path.stem}-{stat.st_size}-{stat.st_mtime_ns}"
+    from eu5gameparser.savegame.engine import _newest_source_mtime
+
+    # the engine version is part of the key: a changed engine (new tables or columns) re-extracts the save
+    engine = int(_newest_source_mtime())
+    folder = CACHE / "quick" / f"{path.stem}-{stat.st_size}-{stat.st_mtime_ns}-e{engine}"
     if not (folder / "locations.parquet").exists():
-        from eu5gameparser.savegame.engine import run_engine
+        from eu5gameparser.savegame.engine import ensure_built, run_engine
+
+        ensure_built()
 
         game_data = _game_data(profile, Path(load_order).resolve())
         work = Path(tempfile.mkdtemp(prefix="eu5q_", dir=CACHE))

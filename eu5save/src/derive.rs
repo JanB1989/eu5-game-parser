@@ -25,6 +25,9 @@ pub fn finish(mut extracted: Extracted, game: &GameData) -> Vec<(&'static str, T
     let metadata = take("metadata");
     let location_variables = take("location_variables");
     let location_war = take("location_war");
+    let location_pop_changes = take("location_pop_changes");
+    let timed_modifiers = take("timed_modifiers");
+    let disasters = take("disasters");
     let languages = take("languages");
     let cultures = take("cultures");
     let roads = take("roads");
@@ -67,6 +70,9 @@ pub fn finish(mut extracted: Extracted, game: &GameData) -> Vec<(&'static str, T
         ("accounting_checks", accounting),
         ("location_variables", location_variables),
         ("location_war", location_war),
+        ("location_pop_changes", location_pop_changes),
+        ("timed_modifiers", timed_modifiers),
+        ("disasters", disasters),
         ("languages", languages),
         ("cultures", cultures),
         ("roads", roads),

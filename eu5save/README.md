@@ -124,9 +124,16 @@ game patch from a few saves spread over the timeline.
   console script that sets `pp_*` location variables before a save thus lands in a table (measuring kits:
   constructor `tools/markets/pp_mk.txt`, `tools/migration/`).
 - `location_war` (location_id, last_controller_change, previous_controller, looted): the location's war state as
-  saved (dates as strings, previous controller as country id). `country_ai` carries `bankrupt`, the date the current
+  saved (dates as strings, previous controller as country id). `country_ai` carries `war_exhaustion` (`currency_data.war_exhaustion`) and `bankrupt`, the date the current
   or last bankruptcy started (`economy.bankrupt`, null when never bankrupt). Both explain lost building levels:
   bankruptcy cuts levels of the country's own buildings, occupation can burn `destroyable_building` types.
+- `location_pop_changes` (location_id, pop_type, cause, amount): last month's population change per location and pop
+  type by cause (`population.pop_stats.<type>.changes`, k people): Reproduction, Starvation, MigrationIn/Out,
+  PromotionIn/Out, DemotionIn/Out, Assimilation, Conversion, LeviesIn/Out, SlaveTrade, Disease, Events. One month
+  only, so aggregate over many locations or several saves.
+- `timed_modifiers` (scope country/province/location, id, modifier, start_date, end_date, size): every timed modifier
+  (`timed_modifiers.timed_modifiers`) of countries, provinces and locations; end 9999.1.1 = permanent. `disasters`
+  (disaster_id, type, owner, start, status): `disaster_manager.database`.
 - `locations` carries `market_access`, `market_attraction` (to the current market, value of the last monthly tick),
   `second_best_market_access` (to `second_best_market_id`, the market with the highest access) and `language`
   (dominant language); `markets` carries `language` (the market language). See constructor `docs/market_rulebook.md`.

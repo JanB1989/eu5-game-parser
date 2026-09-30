@@ -254,7 +254,7 @@ def run_engine(
     game_data: str | Path,
     jobs: int = DEFAULT_JOBS,
 ) -> list[EngineResult]:
-    """Extract every save into `out_dir/<save stem>/`; one result per save (failures included)."""
+    """Extract every save into `out_dir/<save stem>/`; one result per save (failures included), in input order."""
     save_list = [Path(s).resolve() for s in saves]
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -313,6 +313,8 @@ def run_engine(
                         {},
                     )
                 )
+    order = {save.name: index for index, save in enumerate(save_list)}
+    results.sort(key=lambda result: order.get(result.save.name, len(order)))
     return results
 
 
