@@ -222,3 +222,103 @@ def test_local_override_is_ignored_once_the_installed_build_changed(tmp_path: Pa
         config = LoadOrderConfig.load(path)
 
     assert config.vanilla_root == FIXTURE_ROOT
+
+
+def _static_modifier_profile(tmp_path: Path, vanilla: dict[str, str], mod: dict[str, str]):
+    from eu5gameparser.load_order import DataProfile, GameLayer
+
+    vanilla_root = tmp_path / "vanilla"
+    mod_root = tmp_path / "mod"
+    for root, relative, files in (
+        (vanilla_root, Path("game/main_menu/common/static_modifiers"), vanilla),
+        (mod_root, Path("main_menu/common/static_modifiers"), mod),
+    ):
+        folder = root / relative
+        folder.mkdir(parents=True)
+        for name, text in files.items():
+            (folder / name).write_text(text, encoding="utf-8")
+    return DataProfile(
+        name="merged_default",
+        layers=(
+            GameLayer(id="vanilla", name="Vanilla", root=vanilla_root, kind="vanilla"),
+            GameLayer(id="test_mod", name="Test Mod", root=mod_root, kind="mod"),
+        ),
+    )
+
+
+def _static_modifiers(profile):
+    from eu5gameparser.domain._modifier_blocks import load_modifier_block_data
+
+    return load_modifier_block_data(profile, relative_dir="static_modifiers", scope="main_menu")
+
+
+def test_an_inject_after_a_replace_is_ignored_like_the_engine(tmp_path: Path) -> None:
+    profile = _static_modifier_profile(
+        tmp_path,
+        {"00_river.txt": "river_1 = { local_supply_limit_modifier = 0.05 free_building_levels = 1 }\n"},
+        {
+            "pp_00_river.txt": "TRY_REPLACE:river_1 = { free_building_levels = 3 local_build_buildings_efficiency = 0.1 }\n",
+            "pp_location_adjustments.txt": (
+                "TRY_INJECT:river_1 = { free_building_levels = 3 local_build_buildings_efficiency = 0.1 }\n"
+                "INJECT:river_1 = { irrigant_cap_modifier = 1 }\n"
+            ),
+        },
+    )
+
+    data = _static_modifiers(profile)
+
+    assert data.modifier_baseline("river_1", None, "free_building_levels") == 3.0
+    assert data.modifier_baseline("river_1", None, "local_build_buildings_efficiency") == 0.1
+    assert data.modifier_baseline("river_1", None, "irrigant_cap_modifier") == 0.0
+    assert data.modifier_baseline("river_1", None, "local_supply_limit_modifier") == 0.0
+    row = data.entries.filter(data.entries["name"] == "river_1").row(0, named=True)
+    assert row["source_mode"] == "TRY_REPLACE"
+    assert [record["mode"] for record in json.loads(row["source_history"])] == ["CREATE", "TRY_REPLACE"]
+    ignored = [w for w in data.warnings if "is ignored" in w]
+    assert len(ignored) == 2
+    assert ignored[0].startswith("TRY_INJECT:river_1 in ")
+    assert "TRY_REPLACE:river_1 in " in ignored[0] and "pp_00_river.txt:1" in ignored[0]
+
+
+def test_an_inject_before_a_replace_is_overwritten_by_it(tmp_path: Path) -> None:
+    profile = _static_modifier_profile(
+        tmp_path,
+        {"00_river.txt": "river_1 = { free_building_levels = 1 }\n"},
+        {
+            "a_inject.txt": "TRY_INJECT:river_1 = { irrigant_cap_modifier = 1 }\n",
+            "b_replace.txt": "REPLACE:river_1 = { free_building_levels = 3 }\n",
+        },
+    )
+
+    data = _static_modifiers(profile)
+
+    assert data.modifier_baseline("river_1", None, "free_building_levels") == 3.0
+    assert data.modifier_baseline("river_1", None, "irrigant_cap_modifier") == 0.0
+    assert not [w for w in data.warnings if "is ignored" in w]
+
+
+def test_injects_into_created_or_untouched_blocks_still_apply(tmp_path: Path) -> None:
+    profile = _static_modifier_profile(
+        tmp_path,
+        {"00_mods.txt": "plain = { free_building_levels = 1 }\n"},
+        {
+            "a_define.txt": (
+                "REPLACE_OR_CREATE:fresh = { free_building_levels = 2 }\n"
+                "TRY_REPLACE:missing = { free_building_levels = 5 }\n"
+            ),
+            "b_inject.txt": (
+                "INJECT:plain = { irrigant_cap_modifier = 1 }\n"
+                "INJECT:fresh = { irrigant_cap_modifier = 2 }\n"
+                "INJECT_OR_CREATE:missing = { irrigant_cap_modifier = 3 }\n"
+            ),
+        },
+    )
+
+    data = _static_modifiers(profile)
+
+    assert data.modifier_baseline("plain", None, "irrigant_cap_modifier") == 1.0
+    assert data.modifier_baseline("plain", None, "free_building_levels") == 1.0
+    assert data.modifier_baseline("fresh", None, "irrigant_cap_modifier") == 2.0
+    assert data.modifier_baseline("missing", None, "irrigant_cap_modifier") == 3.0
+    assert data.modifier_baseline("missing", None, "free_building_levels") == 0.0
+    assert not [w for w in data.warnings if "is ignored" in w]

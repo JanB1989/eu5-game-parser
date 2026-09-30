@@ -250,8 +250,16 @@ def load_merged_directory(
     scope: str = "in_game",
     include_scalars: bool = False,
 ) -> MergedDirectory:
+    """Merge one database folder over the profile's layers the way the engine does.
+
+    The engine ignores an INJECT/TRY_INJECT/INJECT_OR_CREATE into a block that a REPLACE, a TRY_REPLACE or a
+    REPLACE_OR_CREATE of an existing object rewrote (verified in game 2026-09-21/23: the river_flowing_through_N
+    injects of Prosper or Perish never applied once its TRY_REPLACE existed), so such an inject is dropped with a
+    warning. An inject before the replace is overwritten by it anyway.
+    """
     relative = Path(relative_dir)
     effective: dict[str, MergedEntry] = {}
+    replaced: dict[str, SourceRecord] = {}
     file_objects: dict[Path, set[str]] = {}
     warnings: list[str] = []
 
@@ -262,6 +270,7 @@ def load_merged_directory(
             relative_file = file.relative_to(root)
             for key in file_objects.get(relative_file, set()):
                 effective.pop(key, None)
+                replaced.pop(key, None)
             file_objects[relative_file] = set()
             for parsed_entry in parse_file(file).entries:
                 if not include_scalars and not isinstance(parsed_entry.value, CList):
@@ -275,6 +284,10 @@ def load_merged_directory(
                         warnings.append(_missing_warning(mode, key, parsed_entry, layer))
                     effective[key] = _merged_entry(key, parsed_entry, layer, mode, (source,))
                     file_objects[relative_file].add(key)
+                    if mode == "REPLACE" or (mode == "REPLACE_OR_CREATE" and existing is not None):
+                        replaced[key] = source
+                    else:
+                        replaced.pop(key, None)
                 elif mode == "TRY_REPLACE":
                     if existing is not None:
                         effective[key] = _merged_entry(
@@ -285,7 +298,11 @@ def load_merged_directory(
                             (*existing.source_history, source),
                         )
                         file_objects[relative_file].add(key)
+                        replaced[key] = source
                 elif mode in {"INJECT", "TRY_INJECT", "INJECT_OR_CREATE"}:
+                    if key in replaced:
+                        warnings.append(_replaced_inject_warning(mode, key, parsed_entry, replaced[key]))
+                        continue
                     if existing is None:
                         if mode == "INJECT":
                             warnings.append(_missing_warning(mode, key, parsed_entry, layer))
@@ -388,6 +405,14 @@ def _last_entry_index(entries: list[CEntry], key: str) -> int | None:
         if entries[index].key == key:
             return index
     return None
+
+
+def _replaced_inject_warning(mode: str, key: str, entry: CEntry, replace: SourceRecord) -> str:
+    return (
+        f"{mode}:{key} in {entry.location.path}:{entry.location.line} is ignored: "
+        f"{replace.mode}:{key} in {replace.file}:{replace.line} replaced the block "
+        "(the engine ignores an inject into a replaced block)"
+    )
 
 
 def _missing_warning(mode: str, key: str, entry: CEntry, layer: GameLayer) -> str:
