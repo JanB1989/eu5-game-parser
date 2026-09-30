@@ -123,6 +123,10 @@ game patch from a few saves spread over the timeline.
   block (`variables`), decoded from the save fixed point (identity / 100000, negatives wrap as unsigned 64 bit). A
   console script that sets `pp_*` location variables before a save thus lands in a table (measuring kits:
   constructor `tools/markets/pp_mk.txt`, `tools/migration/`).
+- `location_war` (location_id, last_controller_change, previous_controller, looted): the location's war state as
+  saved (dates as strings, previous controller as country id). `country_ai` carries `bankrupt`, the date the current
+  or last bankruptcy started (`economy.bankrupt`, null when never bankrupt). Both explain lost building levels:
+  bankruptcy cuts levels of the country's own buildings, occupation can burn `destroyable_building` types.
 - `locations` carries `market_access`, `market_attraction` (to the current market, value of the last monthly tick),
   `second_best_market_access` (to `second_best_market_id`, the market with the highest access) and `language`
   (dominant language); `markets` carries `language` (the market language). See constructor `docs/market_rulebook.md`.

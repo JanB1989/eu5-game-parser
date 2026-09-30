@@ -242,6 +242,30 @@ fn location_variables_table(tape: &Tape) -> Table {
     table
 }
 
+/// Per-location war state: last controller change (date), previous controller (country id), last looted (date).
+fn location_war_table(tape: &Tape) -> Table {
+    let (mut loc, mut changed, mut previous, mut looted) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    if let Some(locations) = tape.first_block(Some(tape.root), b"locations") {
+        for entry in tape.entries(locations) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let Some(location_id) = key_int(tape, entry.key) else { continue };
+            let d = Some(entry.value);
+            loc.push(Some(location_id));
+            changed.push(tape.scalar_string(d, b"last_controller_change"));
+            previous.push(tape.to_int(d, b"previous_controller"));
+            looted.push(tape.scalar_string(d, b"looted"));
+        }
+    }
+    let mut table = Table::new();
+    table.push("location_id", Column::Int(loc));
+    table.push("last_controller_change", Column::Str(changed));
+    table.push("previous_controller", Column::Int(previous));
+    table.push("looted", Column::Str(looted));
+    table
+}
+
 /// `language_manager.power` (language, power 0..1 relative to the top language) and `culture_manager.database`
 /// (culture_id, culture, language: the culture's language or dialect key as saved).
 fn language_tables(body: &[u8], sections: &HashMap<String, SectionValue>) -> Result<(Table, Table)> {
@@ -804,6 +828,7 @@ fn country_ai_table(tape: Option<&Tape>) -> Table {
     const SLIDERS: [&str; 10] = ["Court", "Army", "Navy", "Fort", "Cultural", "Colonial", "Diplomatic", "Exploration", "Food", "Upkeep"];
     let mut sliders: Vec<Vec<Option<f64>>> = vec![Vec::new(); SLIDERS.len()];
     let mut saving_mode = Vec::new();
+    let mut bankrupt = Vec::new();
     // Estate tax rates (economy.tax_rates.<estate>, 0..1).
     const ESTATES: [&str; 8] = ["crown", "nobles", "clergy", "burghers", "peasants", "tribes", "dhimmi", "cossacks"];
     let mut tax_rates: Vec<Vec<Option<f64>>> = vec![Vec::new(); ESTATES.len()];
@@ -844,6 +869,7 @@ fn country_ai_table(tape: Option<&Tape>) -> Table {
             queue_len.push(Some(
                 tape.first_block(memory, b"building_candidates").map(|c| tape.items(c).len() as i64).unwrap_or(0),
             ));
+            bankrupt.push(tape.scalar_string(economy, b"bankrupt"));
         }
     }
     let mut table = Table::new();
@@ -859,6 +885,8 @@ fn country_ai_table(tape: Option<&Tape>) -> Table {
     table.push("loan_capacity", Column::Float(loan_capacity));
     table.push("stability", Column::Float(stability));
     table.push("saving_mode", Column::Str(saving_mode));
+    // economy.bankrupt: date the current/last bankruptcy started (absent when never bankrupt).
+    table.push("bankrupt", Column::Str(bankrupt));
     for (name, values) in SLIDERS.iter().zip(sliders) {
         table.push(&format!("slider_{}", name.to_lowercase()), Column::Float(values));
     }
@@ -1116,6 +1144,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
 
     let located = locations_table(&locations, &slugs, &pops);
     let location_variables = location_variables_table(&locations);
+    let location_war = location_war_table(&locations);
     let pops_rows = pops_table(&locations, &pops);
     let (languages, cultures) = language_tables(body, &sections)?;
     let roads = roads_table(body, &sections)?;
@@ -1194,6 +1223,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("buildings_raw", buildings_table),
             ("building_method_inputs", building_method_inputs),
             ("location_variables", location_variables),
+            ("location_war", location_war),
             ("languages", languages),
             ("cultures", cultures),
             ("roads", roads),
