@@ -38,7 +38,7 @@ const RESERVED_BUILDING_KEYS: &[&[u8]] = &[
 pub struct Extracted {
     pub tables: Vec<(&'static str, Table)>,
     pub countries: Vec<references::Country>,
-    pub provinces: Vec<(i64, Option<String>)>,
+    pub provinces: Vec<references::Province>,
     pub date: Option<String>,
     pub playthrough_id: Option<String>,
     pub timings: Vec<(&'static str, f64)>,
@@ -1450,6 +1450,8 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
     let mut provinces_table = Table::new();
     provinces_table.push("province_id", Column::Int(provinces.iter().map(|p| Some(p.0)).collect()));
     provinces_table.push("province_definition", Column::Str(provinces.iter().map(|p| p.1.clone()).collect()));
+    provinces_table.push("capital_location_id", Column::Int(provinces.iter().map(|p| p.2).collect()));
+    provinces_table.push("owner_country_id", Column::Int(provinces.iter().map(|p| p.3).collect()));
     let mut province_food_table = Table::new();
     province_food_table.push("province_id", Column::Int(province_food.iter().map(|p| Some(p.id)).collect()));
     province_food_table.push("max_food_value", Column::Float(province_food.iter().map(|p| p.max_food_value).collect()));

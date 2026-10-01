@@ -45,6 +45,7 @@ pub fn finish(mut extracted: Extracted, game: &GameData) -> Vec<(&'static str, T
     let building_method_inputs = take("building_method_inputs");
     let countries_raw = take("countries_raw");
     let subjects_raw = take("subjects_raw");
+    let provinces_raw = take("provinces_raw");
     let locations = finish_locations(take("locations_raw"), &extracted.countries, &extracted.provinces, &game.hierarchy);
     let markets = take("markets_raw");
     let goods = finish_market_goods(take("market_goods_raw"), game);
@@ -59,6 +60,7 @@ pub fn finish(mut extracted: Extracted, game: &GameData) -> Vec<(&'static str, T
         ("metadata", metadata),
         ("countries_raw", countries_raw),
         ("subjects_raw", subjects_raw),
+        ("provinces_raw", provinces_raw),
         ("locations", locations),
         ("markets", markets),
         ("market_food", food),
@@ -128,11 +130,11 @@ fn minus_one(id: Option<i64>) -> i64 {
 pub fn finish_locations(
     mut raw: Table,
     countries: &[Country],
-    provinces: &[(i64, Option<String>)],
+    provinces: &[crate::references::Province],
     hierarchy: &HashMap<String, HierarchyRow>,
 ) -> Table {
     let country_by_id: HashMap<i64, &Country> = countries.iter().map(|c| (c.id, c)).collect();
-    let province_by_id: HashMap<i64, &Option<String>> = provinces.iter().map(|(id, d)| (*id, d)).collect();
+    let province_by_id: HashMap<i64, &Option<String>> = provinces.iter().map(|(id, d, _, _)| (*id, d)).collect();
     let label = |id: Option<i64>, pick: fn(&Country) -> &Option<String>| -> Option<String> {
         match country_by_id.get(&minus_one(id)).map(|c| pick(c)) {
             Some(Some(value)) if !value.is_empty() => Some(value.clone()),

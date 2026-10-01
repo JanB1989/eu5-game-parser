@@ -31,7 +31,7 @@ const SCALAR_KEYS: &[&str] = &[
     "primary_culture", "primary_religion", "religion", "population", "gold", "stability", "prestige",
     "government_power", "purity", "righteousness", "expense", "loan_capacity", "coin_minting", "ADM", "MIL",
     "first", "second", "province_definition", "max_food_value", "current", "cached_food_change",
-    "cached_structural_food_change", "base_food_consumption", "food_growth_modifier", "food_storage_growth_term", "food_surplus_growth_term", "culture", "estate", "status", "satisfaction", "literacy",
+    "cached_structural_food_change", "base_food_consumption", "food_growth_modifier", "food_storage_growth_term", "food_surplus_growth_term", "owner", "culture", "estate", "status", "satisfaction", "literacy",
 ];
 const BLOCK_KEYS: &[&str] = &[
     "currency_data", "economy", "score", "score_rating", "food", "owned_locations", "controlled_locations", "core_locations",
@@ -324,20 +324,29 @@ pub fn countries(p: &Patterns, section: Option<&[u8]>) -> Vec<Country> {
     out
 }
 
-/// `_provinces_from_raw`: province id -> province_definition.
-pub fn provinces(p: &Patterns, section: Option<&[u8]>) -> Vec<(i64, Option<String>)> {
+/// One province of the save: id, province_definition, capital (location id) and owner (country id).
+pub type Province = (i64, Option<String>, Option<i64>, Option<i64>);
+
+/// `_provinces_from_raw`: province id -> province_definition, capital location, owner. A province split between
+/// owners is one entry per owner, each with its own capital.
+pub fn provinces(p: &Patterns, section: Option<&[u8]>) -> Vec<Province> {
     let Some(database) = section.and_then(|s| p.database_body(s)) else {
         return Vec::new();
     };
     let mut position: HashMap<i64, usize> = HashMap::new();
-    let mut out: Vec<(i64, Option<String>)> = Vec::new();
+    let mut out: Vec<Province> = Vec::new();
     for (id, block) in p.id_blocks(database) {
-        let value = p.first_scalar(block, "province_definition").map(text);
+        let value = (
+            id,
+            p.first_scalar(block, "province_definition").map(text),
+            scalar_int(p.first_scalar(block, "capital")),
+            scalar_int(p.first_scalar(block, "owner")),
+        );
         match position.get(&id) {
-            Some(&at) => out[at] = (id, value),
+            Some(&at) => out[at] = value,
             None => {
                 position.insert(id, out.len());
-                out.push((id, value));
+                out.push(value);
             }
         }
     }

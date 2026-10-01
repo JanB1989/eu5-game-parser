@@ -140,6 +140,9 @@ game patch from a few saves spread over the timeline.
   `market_goods.demanded_Trade` / `supplied_Trade`, r 0.85-0.93); `cached` is the amount moved last month (null
   when `happened` is null: the route did not run). `merchants` (market_id, country_id, capacity, used, power,
   original_capacity, original_power): each country's merchant capacity in a market (`market_manager.database.*.merchant`).
+- `provinces_raw` (province_id, province_definition, capital_location_id, owner_country_id): one row per province
+  and owner (`provinces.database`; a province split between owners has one entry, with its own capital, per owner).
+  The constructor's `config/start_province_capitals.txt` is the capitals of a game-start save.
 - The savegame dataset keeps `trades`, `merchants` and `country_ai` per snapshot (`engine.DATASET_ENGINE_TABLES`);
   `dataset.backfill_engine_tables` adds them to snapshots ingested before, from the saves still on disk.
 - `locations` carries `market_access`, `market_attraction` (to the current market, value of the last monthly tick),
