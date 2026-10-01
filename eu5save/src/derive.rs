@@ -205,21 +205,26 @@ pub fn finish_market_goods(mut raw: Table, game: &GameData) -> Table {
     raw
 }
 
-/// `_building_tables`: active methods (known, sorted, unique) and the building_methods rows.
+/// `_building_tables`: active methods (known, sorted, unique) and the building_methods rows. Each row also
+/// carries `saved_position`, the method's place among the building's active methods in the save (the order the
+/// game keeps them in; `active_method_ids` is sorted by name).
 pub fn finish_buildings(mut raw: Table, game: &GameData) -> (Table, Table) {
     let candidates = match raw.remove("method_candidates") {
         Some(Column::StrList(v)) => v,
         _ => Vec::new(),
     };
-    let active: Vec<Vec<String>> = candidates
+    let saved: Vec<Vec<String>> = candidates
         .into_iter()
         .map(|c| {
+            let mut seen = BTreeSet::new();
             c.into_iter()
-                .filter(|m| game.known_methods.contains(m))
-                .collect::<BTreeSet<String>>()
-                .into_iter()
+                .filter(|m| game.known_methods.contains(m) && seen.insert(m.clone()))
                 .collect()
         })
+        .collect();
+    let active: Vec<Vec<String>> = saved
+        .iter()
+        .map(|c| c.iter().cloned().collect::<BTreeSet<String>>().into_iter().collect())
         .collect();
     let (ids, types, locations, location_slugs, markets) = (
         raw.ints("building_id"),
@@ -237,6 +242,7 @@ pub fn finish_buildings(mut raw: Table, game: &GameData) -> (Table, Table) {
             methods.location_slug.push(location_slugs[i].clone());
             methods.market_id.push(markets[i]);
             methods.production_method.push(Some(method.clone()));
+            methods.saved_position.push(saved[i].iter().position(|m| m == method).map(|p| p as i64));
         }
     }
     raw.push("active_method_ids", Column::StrList(active));
@@ -247,6 +253,7 @@ pub fn finish_buildings(mut raw: Table, game: &GameData) -> (Table, Table) {
     table.push("location_slug", Column::Str(methods.location_slug));
     table.push("market_id", Column::Int(methods.market_id));
     table.push("production_method", Column::Str(methods.production_method));
+    table.push("saved_position", Column::Int(methods.saved_position));
     (raw, table)
 }
 
@@ -258,6 +265,7 @@ struct MethodRows {
     location_slug: Vec<Option<String>>,
     market_id: Vec<Option<i64>>,
     production_method: Vec<Option<String>>,
+    saved_position: Vec<Option<i64>>,
 }
 
 /// `_safe_ratio` (a NaN denominator is not "<= tolerance", so it divides).
