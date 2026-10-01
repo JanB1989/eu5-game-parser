@@ -14,6 +14,9 @@ class ParserError(ValueError):
 
 
 _EMPTY_LOCATION = SourceLocation(None, 0, 0)
+# Event files define file-local triggers and effects as ``scripted_trigger <name> = { ... }``; the entry key
+# keeps both words.
+_LOCAL_DEFINITION_KEYWORDS = frozenset({"scripted_trigger", "scripted_effect"})
 
 
 class _Parser:
@@ -37,10 +40,13 @@ class _Parser:
 
     def _parse_entry(self) -> CEntry:
         key = self._expect("ATOM")
+        key_value = key.value
+        if key_value in _LOCAL_DEFINITION_KEYWORDS and self._at("ATOM"):
+            key_value = f"{key_value} {self._expect('ATOM').value}"
         op = self._expect("OP")
         value = self._parse_value()
         return CEntry(
-            key=key.value,
+            key=key_value,
             op=op.value,
             value=value,
             location=self._location(key),

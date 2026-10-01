@@ -38,6 +38,42 @@ def test_parser_handles_comments_nested_lists_repeated_keys_and_comparisons() ->
     assert trigger.entries[0].value == 0
 
 
+def test_parser_reads_inline_math_with_spaces_as_one_value() -> None:
+    document = parse_text(
+        """
+        @usa_canton_height = @[ 1 / 13 * 7 ]
+        coa = {
+            instance = { scale = { @[half * 0.75] @[ ( 333 / 768 ) + 0.001 ] } }
+        }
+        """
+    )
+
+    assert document.entries[0].key == "@usa_canton_height"
+    assert document.entries[0].value == "@[ 1 / 13 * 7 ]"
+    coa = document.entries[1].value
+    assert isinstance(coa, CList)
+    scale = coa.first("instance").first("scale")
+    assert scale.items == ["@[half * 0.75]", "@[ ( 333 / 768 ) + 0.001 ]"]
+
+
+def test_parser_keeps_the_name_of_file_local_scripted_triggers_and_effects() -> None:
+    document = parse_text(
+        """
+        namespace = flavor_iberian_union
+        scripted_trigger is_iberian_wedding_crown = { always = yes }
+        scripted_effect crown_effect = { add_prestige = 1 }
+        flavor_iberian_union.1 = { type = country_event }
+        """
+    )
+
+    assert [entry.key for entry in document.entries] == [
+        "namespace",
+        "scripted_trigger is_iberian_wedding_crown",
+        "scripted_effect crown_effect",
+        "flavor_iberian_union.1",
+    ]
+
+
 def test_parser_treats_control_separator_as_whitespace() -> None:
     document = parse_text("root = { value_flow = malformed\x1f market_parent = 14577 }")
 

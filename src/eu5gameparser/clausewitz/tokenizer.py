@@ -22,7 +22,8 @@ OPERATORS = ("<=", ">=", "!=", "=", "<", ">")
 SYMBOLS = {"{": "LBRACE", "}": "RBRACE"}
 
 # One compiled scanner instead of a per-character loop. ``\s`` matches exactly the characters
-# ``str.isspace`` accepts; a backslash inside a string escapes the next character.
+# ``str.isspace`` accepts; a backslash inside a string escapes the next character. An inline math
+# expression ``@[ 1 / 8 * 5 ]`` is one atom, spaces and all.
 _SCANNER = re.compile(
     r"""
     (?P<space>\s+)
@@ -30,6 +31,7 @@ _SCANNER = re.compile(
     |(?P<symbol>[{}])
     |(?P<op><=|>=|!=|=|<|>)
     |"(?P<string>(?:[^"\\]|\\.)*)"
+    |(?P<math>@\[[^\]\n]*\])
     |(?P<atom>[^\s{}#<>=!"]+)
     """,
     re.VERBOSE | re.DOTALL,
@@ -58,7 +60,7 @@ def iter_tokens(text: str, path: Path | None = None) -> Iterator[Token]:
             raise TokenizerError(f"Unexpected character {text[pos]!r} at {line}:{column}{source}")
         kind = match.lastgroup
         next_pos = match.end()
-        if kind == "atom":
+        if kind == "atom" or kind == "math":
             yield Token("ATOM", match.group(kind), line, pos - line_start + 1)
         elif kind == "symbol":
             yield Token(SYMBOLS[text[pos]], text[pos], line, pos - line_start + 1)
