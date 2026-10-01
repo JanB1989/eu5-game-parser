@@ -31,7 +31,7 @@ const SCALAR_KEYS: &[&str] = &[
     "primary_culture", "primary_religion", "religion", "population", "gold", "stability", "prestige",
     "government_power", "purity", "righteousness", "expense", "loan_capacity", "coin_minting", "ADM", "MIL",
     "first", "second", "province_definition", "max_food_value", "current", "cached_food_change",
-    "cached_structural_food_change", "base_food_consumption", "food_growth_modifier", "culture", "estate", "status", "satisfaction", "literacy",
+    "cached_structural_food_change", "base_food_consumption", "food_growth_modifier", "food_storage_growth_term", "food_surplus_growth_term", "culture", "estate", "status", "satisfaction", "literacy",
 ];
 const BLOCK_KEYS: &[&str] = &[
     "currency_data", "economy", "score", "score_rating", "food", "owned_locations", "controlled_locations", "core_locations",
@@ -353,6 +353,9 @@ pub struct ProvinceFood {
     pub cached_structural_food_change: Option<f64>,
     pub base_food_consumption: Option<f64>,
     pub food_growth_modifier: Option<f64>,
+    /// EU5 1.4+: the 0..1 factors of the engine food growth terms (absent = 0 in the save)
+    pub food_storage_growth_term: Option<f64>,
+    pub food_surplus_growth_term: Option<f64>,
 }
 
 /// Province id -> food capacity (max_food_value), stockpile (food.current), cached monthly changes, consumption.
@@ -372,6 +375,8 @@ pub fn province_food(p: &Patterns, section: Option<&[u8]>) -> Vec<ProvinceFood> 
             cached_structural_food_change: num(block, "cached_structural_food_change"),
             base_food_consumption: num(block, "base_food_consumption"),
             food_growth_modifier: num(block, "food_growth_modifier"),
+            food_storage_growth_term: num(block, "food_storage_growth_term"),
+            food_surplus_growth_term: num(block, "food_surplus_growth_term"),
         };
         match position.get(&id) {
             Some(&at) => out[at] = value,

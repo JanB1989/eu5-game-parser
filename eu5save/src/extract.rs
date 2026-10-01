@@ -1461,6 +1461,8 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
     );
     province_food_table.push("base_food_consumption", Column::Float(province_food.iter().map(|p| p.base_food_consumption).collect()));
     province_food_table.push("food_growth_modifier", Column::Float(province_food.iter().map(|p| p.food_growth_modifier).collect()));
+    province_food_table.push("food_storage_growth_term", Column::Float(province_food.iter().map(|p| p.food_storage_growth_term).collect()));
+    province_food_table.push("food_surplus_growth_term", Column::Float(province_food.iter().map(|p| p.food_surplus_growth_term).collect()));
     timings.push(("tables", clock.elapsed().as_secs_f64()));
 
     Ok(Extracted {
