@@ -293,9 +293,16 @@ def test_write_savegame_parquet_writes_all_tables(tmp_path: Path) -> None:
         "goods_catalog",
         "building_catalog",
         "production_method_catalog",
+        # engine-only tables kept as they are (engine.DATASET_ENGINE_TABLES); the fixture has no trade or AI data
+        "trades",
+        "merchants",
+        "country_ai",
     }
     assert {path.stem for path in output.glob("*.parquet")} == expected
     core_expected = expected - {
+        "trades",
+        "merchants",
+        "country_ai",
         "countries",
         "population",
         "provinces",

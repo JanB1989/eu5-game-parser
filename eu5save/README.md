@@ -134,6 +134,14 @@ game patch from a few saves spread over the timeline.
 - `timed_modifiers` (scope country/province/location, id, modifier, start_date, end_date, size): every timed modifier
   (`timed_modifiers.timed_modifiers`) of countries, provinces and locations; end 9999.1.1 = permanent. `disasters`
   (disaster_id, type, owner, start, status): `disaster_manager.database`.
+- `trades` (trade_id, good_id, size, capacity, power, cached_profit_tc, cached, effect, happened, trade_path, country_id,
+  from_market, to_market, from_location, to_location, path_cost): every trade (`trade_manager.database`) joined with
+  its path (`trade_path_manager`). `from_market` exports, `to_market` imports (checked against
+  `market_goods.demanded_Trade` / `supplied_Trade`, r 0.85-0.93); `cached` is the amount moved last month (null
+  when `happened` is null: the route did not run). `merchants` (market_id, country_id, capacity, used, power,
+  original_capacity, original_power): each country's merchant capacity in a market (`market_manager.database.*.merchant`).
+- The savegame dataset keeps `trades`, `merchants` and `country_ai` per snapshot (`engine.DATASET_ENGINE_TABLES`);
+  `dataset.backfill_engine_tables` adds them to snapshots ingested before, from the saves still on disk.
 - `locations` carries `market_access`, `market_attraction` (to the current market, value of the last monthly tick),
   `second_best_market_access` (to `second_best_market_id`, the market with the highest access) and `language`
   (dominant language); `markets` carries `language` (the market language). See constructor `docs/market_rulebook.md`.

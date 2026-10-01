@@ -100,6 +100,41 @@ def test_ingest_writes_partitioned_dataset_and_lazy_cubes(tmp_path: Path) -> Non
     assert payload["payloadSummary"]["explorerRows"] == len(explorer_rows)
 
 
+def test_ingest_keeps_engine_tables_and_backfill_restores_them(tmp_path: Path) -> None:
+    from eu5gameparser.savegame.dataset import backfill_engine_tables
+    from eu5gameparser.savegame.engine import DATASET_ENGINE_TABLES
+
+    save = tmp_path / "autosave_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee_1.eu5"
+    save.write_text(SAVE_FIXTURE.read_text(encoding="utf-8"), encoding="utf-8")
+    now = time.time() - 20
+    os.utime(save, (now, now))
+    load_order = _load_order_file(tmp_path)
+    ingest_savegame_dataset(tmp_path / "dataset", save_paths=[save], profile="vanilla", load_order_path=load_order,
+                            min_file_age_seconds=0)
+    dataset = SavegameDataset(tmp_path / "dataset")
+    playthrough = "aaaaaaaa_bbbb_cccc_dddd_eeeeeeeeeeee"
+    for table in DATASET_ENGINE_TABLES:
+        assert dataset.table_files(table, playthrough), table
+    trades = dataset.scan("trades", playthrough).collect()
+    assert {"good_id", "from_market", "to_market", "cached"} <= set(trades.columns)
+
+    # snapshots ingested before the dataset kept the tables get them from the save, the rest stays as it is
+    shutil.rmtree(dataset.tables_root / "trades")
+    market_goods = dataset.table_files("market_goods", playthrough)[0].stat().st_mtime_ns
+    done = backfill_engine_tables(tmp_path / "dataset", playthrough_id=playthrough, profile="vanilla",
+                                  load_order_path=load_order, workers=1, log=lambda _: None)
+    assert done == 1
+    assert dataset.table_files("trades", playthrough)
+    assert dataset.table_files("market_goods", playthrough)[0].stat().st_mtime_ns == market_goods
+    # nothing left to do, and a save that is gone is skipped
+    assert backfill_engine_tables(tmp_path / "dataset", playthrough_id=playthrough, profile="vanilla",
+                                  load_order_path=load_order, workers=1, log=lambda _: None) == 0
+    shutil.rmtree(dataset.tables_root / "merchants")
+    save.unlink()
+    assert backfill_engine_tables(tmp_path / "dataset", playthrough_id=playthrough, profile="vanilla",
+                                  load_order_path=load_order, workers=1, log=lambda _: None) == 0
+
+
 def _numbered_saves(tmp_path: Path, count: int) -> list[Path]:
     """Distinct saves (different size, so the dedupe hash differs) from the text fixture."""
     saves = []

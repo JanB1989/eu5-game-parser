@@ -47,6 +47,9 @@ ENGINE_TABLES = (
     "production_method_population_flows",
     "accounting_checks",
 )
+# Engine-only tables the dataset stores per snapshot as they are: trade routes (from/to market, good, amount),
+# merchant capacity per market and country, and the country economy (income, expense, sliders, war exhaustion).
+DATASET_ENGINE_TABLES = ("trades", "merchants", "country_ai")
 MAX_SAVES_PER_CALL = 40  # keeps the Windows command line well below its 32k character limit
 # Saves the engine parses at once. Each needs ~1 GB on the side that runs the engine (Windows for
 # saves on a Windows drive); past ~8 the gain flattens (memory bandwidth). Override: EU5SAVE_JOBS.
@@ -423,4 +426,15 @@ def assemble_engine_output(
         goods_catalog=catalogs[0],
         building_catalog=catalogs[1],
         production_method_catalog=catalogs[2],
+        engine_extras=engine_extra_tables(base),
     )
+
+
+def engine_extra_tables(out_dir: str | Path) -> dict[str, pl.DataFrame]:
+    """The DATASET_ENGINE_TABLES one save's engine output has (older engine builds lack some)."""
+    base = Path(out_dir)
+    return {
+        name: pl.read_parquet(base / f"{name}.parquet")
+        for name in DATASET_ENGINE_TABLES
+        if (base / f"{name}.parquet").is_file()
+    }

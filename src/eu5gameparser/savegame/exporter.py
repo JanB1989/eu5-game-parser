@@ -69,6 +69,8 @@ class SavegameTables:
     goods_catalog: pl.DataFrame = field(default_factory=pl.DataFrame)
     building_catalog: pl.DataFrame = field(default_factory=pl.DataFrame)
     production_method_catalog: pl.DataFrame = field(default_factory=pl.DataFrame)
+    # Engine-only tables the dataset keeps as they are (engine.DATASET_ENGINE_TABLES: trades, merchants, country_ai).
+    engine_extras: dict[str, pl.DataFrame] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, pl.DataFrame]:
         return {
@@ -97,6 +99,7 @@ class SavegameTables:
             "goods_catalog": self.goods_catalog,
             "building_catalog": self.building_catalog,
             "production_method_catalog": self.production_method_catalog,
+            **self.engine_extras,
         }
 
 

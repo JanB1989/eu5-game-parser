@@ -480,6 +480,84 @@ def ingest_savegame_dataset(
     )
 
 
+def backfill_engine_tables(
+    output: str | Path,
+    *,
+    playthrough_id: str,
+    tables: Iterable[str] | None = None,
+    profile: str = "merged_default",
+    load_order_path: str | Path = DEFAULT_LOAD_ORDER_PATH,
+    workers: int = DEFAULT_JOBS,
+    log: Any = print,
+) -> int:
+    """Add engine-only tables (default: engine.DATASET_ENGINE_TABLES) to the snapshots of one playthrough that
+    were ingested before the dataset kept them.
+
+    Only snapshots whose save is still on disk unchanged (same size and in-game date) are re-read; the other
+    tables of the snapshot stay as they are. Returns the number of snapshots completed.
+    """
+    from eu5gameparser.savegame.engine import DATASET_ENGINE_TABLES, EngineContext, engine_extra_tables
+
+    wanted = tuple(tables or DATASET_ENGINE_TABLES)
+    dataset = SavegameDataset(output)
+    rows = dataset.snapshots(playthrough_id).to_dicts()
+    target_dir = lambda table: dataset.tables_root / table / f"playthrough_id={_safe_id(playthrough_id)}"  # noqa: E731
+    missing = [
+        row for row in rows
+        if any(not (target_dir(table) / f"{row['snapshot_id']}.parquet").is_file() for table in wanted)
+    ]
+    todo: dict[Path, dict[str, Any]] = {}
+    for row in missing:
+        path = Path(str(row["path"]))
+        if path.is_file() and path.stat().st_size == row["size"]:
+            todo[path.resolve()] = row
+    if len(todo) < len(missing):
+        log(f"engine tables: {len(missing) - len(todo)} snapshots of {playthrough_id} have no save on disk any more")
+    if not todo:
+        return 0
+    started = time.perf_counter()
+    engine_root = dataset.root / ".engine_backfill"
+    shutil.rmtree(engine_root, ignore_errors=True)
+    engine_root.mkdir(parents=True)
+    done = 0
+    try:
+        context = EngineContext.load(profile=profile, load_order_path=load_order_path, work_dir=engine_root)
+        saves = list(todo)
+        for index, batch in enumerate(_batches(saves, max(1, 2 * workers))):
+            for result in context.extract(batch, engine_root / f"batch_{index}", jobs=max(1, workers)):
+                row = todo[Path(result.save).resolve()]
+                try:
+                    if not result.ok or result.out is None:
+                        log(f"engine tables: {result.save}: {result.error or 'engine failed'}")
+                        continue
+                    if result.date is not None and parse_ingame_date(result.date)[:3] != (row["year"], row["month"], row["day"]):
+                        log(f"engine tables: {result.save} is now {result.date}, not {row['date']}; skipped")
+                        continue
+                    for table, frame in engine_extra_tables(result.out).items():
+                        if table not in wanted:
+                            continue
+                        target = target_dir(table) / f"{row['snapshot_id']}.parquet"
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        _table_with_snapshot_columns(
+                            frame,
+                            snapshot_id=row["snapshot_id"],
+                            playthrough_id=playthrough_id,
+                            source_path=Path(str(row["path"])),
+                            date=row["date"],
+                            year=row["year"],
+                            month=row["month"],
+                            day=row["day"],
+                        ).write_parquet(target, compression="zstd", compression_level=1)
+                    done += 1
+                finally:
+                    if result.out is not None:
+                        shutil.rmtree(result.out, ignore_errors=True)
+            log(f"engine tables: {done}/{len(saves)} snapshots of {playthrough_id} ({time.perf_counter() - started:.0f}s)")
+    finally:
+        shutil.rmtree(engine_root, ignore_errors=True)
+    return done
+
+
 def write_snapshot_to_dataset(
     output: str | Path,
     save_path: str | Path,
