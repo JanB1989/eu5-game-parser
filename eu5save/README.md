@@ -127,6 +127,9 @@ game patch from a few saves spread over the timeline.
   saved (dates as strings, previous controller as country id). `country_ai` carries `war_exhaustion` (`currency_data.war_exhaustion`) and `bankrupt`, the date the current
   or last bankruptcy started (`economy.bankrupt`, null when never bankrupt). Both explain lost building levels:
   bankruptcy cuts levels of the country's own buildings, occupation can burn `destroyable_building` types.
+- `country_tariffs` (country_id, direction import/export, good, rate): EU5 1.4 trade policies
+  (`goods_import_tariffs` / `goods_export_tariffs`; > 0 tariff, < 0 subvention). `country_ai` carries
+  `trade_policy_strategy` (`automated_trade_policy_strategy`) and `last_months_tariff_income`.
 - `location_pop_changes` (location_id, pop_type, cause, amount): last month's population change per location and pop
   type by cause (`population.pop_stats.<type>.changes`, k people): Reproduction, Starvation, MigrationIn/Out,
   PromotionIn/Out, DemotionIn/Out, Assimilation, Conversion, LeviesIn/Out, SlaveTrade, Disease, Events. One month

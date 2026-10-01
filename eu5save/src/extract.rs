@@ -972,8 +972,40 @@ fn country_variables_table(tape: Option<&Tape>) -> Table {
     table
 }
 
+/// Trade policies (EU5 1.4): countries.database.*.goods_import_tariffs / goods_export_tariffs, one row per
+/// (country, direction, good). Positive rate = tariff, negative = subvention; the game clamps it to max_tariff /
+/// max_trade_subventions where it is used.
+fn country_tariffs_table(tape: Option<&Tape>) -> Table {
+    let (mut id, mut direction, mut good, mut rate) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
+        for entry in tape.entries(database) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let Some(country_id) = key_int(tape, entry.key) else { continue };
+            for (key, label) in [(&b"goods_import_tariffs"[..], "import"), (&b"goods_export_tariffs"[..], "export")] {
+                let Some(block) = tape.first_block(Some(entry.value), key) else { continue };
+                for item in tape.entries(block) {
+                    id.push(Some(country_id));
+                    direction.push(Some(label.to_string()));
+                    good.push(Some(tape.text(item.key).into_owned()));
+                    rate.push(tape.scalar(item.value).and_then(|s| s.to_float()));
+                }
+            }
+        }
+    }
+    let mut table = Table::new();
+    table.push("country_id", Column::Int(id));
+    table.push("direction", Column::Str(direction));
+    table.push("good", Column::Str(good));
+    table.push("rate", Column::Float(rate));
+    table
+}
+
 fn country_ai_table(tape: Option<&Tape>) -> Table {
     let (mut id, mut gold, mut income, mut expense, mut debt) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    // EU5 1.4 trade policies: automation strategy (Mercantilist / Balanced / FreeTrade) and last month's tariff income.
+    let (mut trade_policy_strategy, mut tariff_income) = (Vec::new(), Vec::new());
     let (mut next_update, mut next_clear, mut queue_len) = (Vec::new(), Vec::new(), Vec::new());
     let (mut personality, mut loan_capacity, mut stability) = (Vec::new(), Vec::new(), Vec::new());
     // Budget sliders (economy.maintenances.<Name>Maintenance, 0..1) and the AI's saving mode.
@@ -1024,6 +1056,8 @@ fn country_ai_table(tape: Option<&Tape>) -> Table {
             ));
             bankrupt.push(tape.scalar_string(economy, b"bankrupt"));
             war_exhaustion.push(tape.to_float(currency, b"war_exhaustion"));
+            trade_policy_strategy.push(tape.scalar_string(d, b"automated_trade_policy_strategy"));
+            tariff_income.push(tape.to_float(d, b"last_months_tariff_income"));
         }
     }
     let mut table = Table::new();
@@ -1050,6 +1084,8 @@ fn country_ai_table(tape: Option<&Tape>) -> Table {
     for (name, values) in ESTATES.iter().zip(tax_rates) {
         table.push(&format!("tax_{name}"), Column::Float(values));
     }
+    table.push("trade_policy_strategy", Column::Str(trade_policy_strategy));
+    table.push("last_months_tariff_income", Column::Float(tariff_income));
     table
 }
 
@@ -1333,6 +1369,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
     };
     let building_candidates = building_candidates_table(countries_tape.as_ref());
     let country_ai = country_ai_table(countries_tape.as_ref());
+    let country_tariffs = country_tariffs_table(countries_tape.as_ref());
     let country_variables = country_variables_table(countries_tape.as_ref());
     let mut timed = TimedModifierRows::default();
     if let Some(t) = countries_tape.as_ref() {
@@ -1477,6 +1514,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("province_food", province_food_table),
             ("building_candidates", building_candidates),
             ("country_ai", country_ai),
+            ("country_tariffs", country_tariffs),
             ("country_variables", country_variables),
             ("constructions", constructions),
             ("war_participants", war_participants),
