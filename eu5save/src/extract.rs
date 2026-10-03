@@ -972,6 +972,28 @@ fn country_variables_table(tape: Option<&Tape>) -> Table {
     table
 }
 
+/// `countries.database.*.researched_advances`: one row per (country, researched advance).
+fn country_advances_table(tape: Option<&Tape>) -> Table {
+    let (mut id, mut advance) = (Vec::new(), Vec::new());
+    if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
+        for entry in tape.entries(database) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let Some(country_id) = key_int(tape, entry.key) else { continue };
+            let Some(block) = tape.first_block(Some(entry.value), b"researched_advances") else { continue };
+            for item in tape.entries(block) {
+                id.push(Some(country_id));
+                advance.push(Some(tape.text(item.key).into_owned()));
+            }
+        }
+    }
+    let mut table = Table::new();
+    table.push("country_id", Column::Int(id));
+    table.push("advance", Column::Str(advance));
+    table
+}
+
 /// Trade policies (EU5 1.4): countries.database.*.goods_import_tariffs / goods_export_tariffs, one row per
 /// (country, direction, good). Positive rate = tariff, negative = subvention; the game clamps it to max_tariff /
 /// max_trade_subventions where it is used.
@@ -1371,6 +1393,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
     let country_ai = country_ai_table(countries_tape.as_ref());
     let country_tariffs = country_tariffs_table(countries_tape.as_ref());
     let country_variables = country_variables_table(countries_tape.as_ref());
+    let country_advances = country_advances_table(countries_tape.as_ref());
     let mut timed = TimedModifierRows::default();
     if let Some(t) = countries_tape.as_ref() {
         timed_modifiers_rows(t, t.first_block(Some(t.root), b"database"), "country", &mut timed);
@@ -1516,6 +1539,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("country_ai", country_ai),
             ("country_tariffs", country_tariffs),
             ("country_variables", country_variables),
+            ("country_advances", country_advances),
             ("constructions", constructions),
             ("war_participants", war_participants),
             ("trades", trades),
