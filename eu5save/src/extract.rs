@@ -279,6 +279,32 @@ fn location_estate_tax_table(tape: &Tape) -> Table {
     table
 }
 
+/// Institution spread per location (institutions.<institution>, 0..100; 100 = the institution is present).
+/// Only institutions that reached the location are saved, so a missing row means 0.
+fn location_institutions_table(tape: &Tape) -> Table {
+    let (mut loc, mut institution, mut progress) = (Vec::new(), Vec::new(), Vec::new());
+    if let Some(locations) = tape.first_block(Some(tape.root), b"locations") {
+        for entry in tape.entries(locations) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let Some(location_id) = key_int(tape, entry.key) else { continue };
+            let Some(block) = tape.first_block(Some(entry.value), b"institutions") else { continue };
+            for item in tape.entries(block) {
+                let name = tape.text(item.key).into_owned();
+                loc.push(Some(location_id));
+                progress.push(tape.to_float(Some(block), name.as_bytes()));
+                institution.push(Some(name));
+            }
+        }
+    }
+    let mut table = Table::new();
+    table.push("location_id", Column::Int(loc));
+    table.push("institution", Column::Str(institution));
+    table.push("progress", Column::Float(progress));
+    table
+}
+
 /// Per-location war state: last controller change (date), previous controller (country id), last looted (date).
 fn location_war_table(tape: &Tape) -> Table {
     let (mut loc, mut changed, mut previous, mut looted) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -1519,6 +1545,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
     let located = locations_table(&locations, &slugs, &pops);
     let location_variables = location_variables_table(&locations);
     let location_estate_tax = location_estate_tax_table(&locations);
+    let location_institutions = location_institutions_table(&locations);
     let location_war = location_war_table(&locations);
     let location_pop_changes = location_pop_changes_table(&locations);
     timed_modifiers_rows(&locations, locations.first_block(Some(locations.root), b"locations"), "location", &mut timed);
@@ -1611,6 +1638,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("building_method_inputs", building_method_inputs),
             ("location_variables", location_variables),
             ("location_estate_tax", location_estate_tax),
+            ("location_institutions", location_institutions),
             ("location_war", location_war),
             ("location_pop_changes", location_pop_changes),
             ("timed_modifiers", timed_modifiers),

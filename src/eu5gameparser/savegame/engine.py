@@ -48,8 +48,9 @@ ENGINE_TABLES = (
     "accounting_checks",
 )
 # Engine-only tables the dataset stores per snapshot as they are: trade routes (from/to market, good, amount),
-# merchant capacity per market and country, and the country economy (income, expense, sliders, war exhaustion).
-DATASET_ENGINE_TABLES = ("trades", "merchants", "country_ai")
+# merchant capacity per market and country, the country economy (income, expense, sliders, war exhaustion) and the
+# institution spread per location.
+DATASET_ENGINE_TABLES = ("trades", "merchants", "country_ai", "location_institutions")
 MAX_SAVES_PER_CALL = 40  # keeps the Windows command line well below its 32k character limit
 # Saves the engine parses at once. Each needs ~1 GB on the side that runs the engine (Windows for
 # saves on a Windows drive); past ~8 the gain flattens (memory bandwidth). Override: EU5SAVE_JOBS.

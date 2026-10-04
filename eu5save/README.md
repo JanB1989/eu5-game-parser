@@ -127,6 +127,10 @@ game patch from a few saves spread over the timeline.
   saved (dates as strings, previous controller as country id). `country_ai` carries `war_exhaustion` (`currency_data.war_exhaustion`) and `bankrupt`, the date the current
   or last bankruptcy started (`economy.bankrupt`, null when never bankrupt). Both explain lost building levels:
   bankruptcy cuts levels of the country's own buildings, occupation can burn `destroyable_building` types.
+- `location_institutions` (location_id, institution, progress): institution spread per location
+  (`institutions.<institution>`, 0..100; 100 = present). Only institutions that reached the location are saved, so a
+  missing row means 0. The dataset keeps it per snapshot (`DATASET_ENGINE_TABLES`); the run report counts the
+  institutions at 100 per location.
 - `country_tariffs` (country_id, direction import/export, good, rate): EU5 1.4 trade policies
   (`goods_import_tariffs` / `goods_export_tariffs`; > 0 tariff, < 0 subvention). `country_ai` carries
   `trade_policy_strategy` (`automated_trade_policy_strategy`) and `last_months_tariff_income`.
