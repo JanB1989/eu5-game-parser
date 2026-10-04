@@ -619,7 +619,7 @@ def _store_snapshot(
 ) -> dict[str, Any]:
     metadata = tables.save_metadata.to_dicts()[0] if not tables.save_metadata.is_empty() else {}
     year, month, day = parse_ingame_date(metadata.get("date"))
-    playthrough_id = playthrough_id_from_path(save)
+    playthrough_id = _line_playthrough_id(dataset, save, _date_sort(year, month, day), before.mtime_ns)
     snapshot_id = _snapshot_id(before, quick_hash, year=year, month=month, day=day)
     row_counts: dict[str, int] = {}
     for table_name, table in tables.as_dict().items():
@@ -665,6 +665,67 @@ def _store_snapshot(
         "parse_seconds": parse_seconds,
         "row_counts_json": json.dumps(row_counts, sort_keys=True, separators=(",", ":")),
     }
+
+
+def _line_playthrough_id(
+    dataset: SavegameDataset, save: Path, date_sort: int | None, mtime_ns: int
+) -> str:
+    """The playthrough line an autosave continues.
+
+    A reloaded older save keeps its playthrough id, so its autosaves would mix with the later saves of the game it
+    was loaded from. Saves of one playthrough are written in game-date order; an autosave whose date is not later
+    than the newest save written before it (by file time) starts a branch `<id>_r<branch date>`, which gets copies
+    of the parent line's snapshots up to the branch point so its run reads from game start."""
+    base = playthrough_id_from_path(save)
+    if date_sort is None or not AUTOSAVE_RE.match(Path(save).name):
+        return base
+    manifest = dataset.read_manifest()
+    if manifest.is_empty() or not {"playthrough_id", "mtime_ns", "date_sort"}.issubset(manifest.columns):
+        return base
+    family = manifest.filter(
+        (pl.col("playthrough_id") == base) | pl.col("playthrough_id").str.starts_with(f"{base}_r")
+    )
+    earlier = family.filter(pl.col("mtime_ns") < mtime_ns).sort("mtime_ns")
+    if earlier.is_empty():
+        return base
+    last = earlier.row(-1, named=True)
+    if last["date_sort"] is None or date_sort > last["date_sort"]:
+        return last["playthrough_id"]
+    return _create_branch(dataset, manifest, base=base, parent=last["playthrough_id"], before=date_sort)
+
+
+def _create_branch(
+    dataset: SavegameDataset, manifest: pl.DataFrame, *, base: str, parent: str, before: int
+) -> str:
+    history = manifest.filter(
+        (pl.col("playthrough_id") == parent) & (pl.col("date_sort") < before)
+    ).sort("date_sort")
+    point = history["date_sort"][-1] if not history.is_empty() else before
+    tag = f"{point // 10000:04d}_{point // 100 % 100:02d}_{point % 100:02d}"
+    taken = set(manifest["playthrough_id"].to_list())
+    branch, n = f"{base}_r{tag}", 1
+    while branch in taken:
+        n += 1
+        branch = f"{base}_r{tag}_{n}"
+    suffix = branch.removeprefix(f"{base}_")
+    rows = []
+    for row in history.to_dicts():
+        source_id, copy_id = row["snapshot_id"], f"{row['snapshot_id']}_{suffix}"
+        for table_root in dataset.tables_root.iterdir() if dataset.tables_root.is_dir() else []:
+            source = table_root / f"playthrough_id={_safe_id(parent)}" / f"{source_id}.parquet"
+            if not source.exists():
+                continue
+            target = table_root / f"playthrough_id={_safe_id(branch)}" / f"{copy_id}.parquet"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            frame = pl.read_parquet(source)
+            updates = [pl.lit(branch).alias("playthrough_id")] if "playthrough_id" in frame.columns else []
+            if "snapshot_id" in frame.columns:
+                updates.append(pl.lit(copy_id).alias("snapshot_id"))
+            frame.with_columns(updates).write_parquet(target, compression="zstd", compression_level=1)
+        rows.append(row | {"snapshot_id": copy_id, "playthrough_id": branch, "branch_of": parent})
+    dataset.write_manifest(rows)
+    print(f"reloaded save: branch {branch} from {parent} ({len(rows)} snapshots up to {tag} copied)", flush=True)
+    return branch
 
 
 def _batches(items: list[Path], size: int) -> Iterable[list[Path]]:

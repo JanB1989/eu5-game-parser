@@ -37,6 +37,41 @@ def test_playthrough_id_from_autosave_and_manual_names() -> None:
     assert playthrough_id_from_path("SP Observer 1482.eu5") == "SP_Observer_1482"
 
 
+def test_reloaded_autosave_starts_a_branch_with_the_parent_history(tmp_path: Path) -> None:
+    dataset = SavegameDataset(tmp_path / "dataset")
+    pid = "aaaaaaaa_bbbb_cccc_dddd_eeeeeeeeeeee"
+    save = Path("autosave_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.eu5")
+
+    def snapshot(playthrough: str, sid: str, date_sort: int, mtime_ns: int) -> dict:
+        folder = dataset.tables_root / "locations" / f"playthrough_id={playthrough}"
+        folder.mkdir(parents=True, exist_ok=True)
+        pl.DataFrame({"location_id": [1], "snapshot_id": [sid], "playthrough_id": [playthrough]}).write_parquet(
+            folder / f"{sid}.parquet"
+        )
+        return {"snapshot_id": sid, "playthrough_id": playthrough, "date_sort": date_sort, "mtime_ns": mtime_ns}
+
+    dataset.write_manifest(
+        [snapshot(pid, f"{y}_04_01_x", y * 10000 + 401, i) for i, y in enumerate((1427, 1432, 1437, 1442), 1)]
+    )
+    line = dataset_module._line_playthrough_id
+    # the original game goes on: later date, later file time
+    assert line(dataset, save, 14470401, 5) == pid
+    # 1432 reloaded: its first autosave (1437) is older in game time than the newest save written before it
+    branch = line(dataset, save, 14370401, 10)
+    assert branch == f"{pid}_r1432_04_01"
+    copies = dataset.snapshots(branch)
+    assert copies["date_sort"].to_list() == [14270401, 14320401]
+    assert copies["branch_of"].to_list() == [pid, pid]
+    copied = pl.read_parquet(dataset.tables_root / "locations" / f"playthrough_id={branch}" / "1432_04_01_x_r1432_04_01.parquet")
+    assert copied["playthrough_id"].to_list() == [branch]
+    assert copied["snapshot_id"].to_list() == ["1432_04_01_x_r1432_04_01"]
+    dataset.write_manifest([{"snapshot_id": "1437_04_01_y", "playthrough_id": branch, "date_sort": 14370401, "mtime_ns": 10}])
+    # the branch's next autosave continues the branch
+    assert line(dataset, save, 14420401, 11) == branch
+    # manual saves never branch
+    assert line(dataset, Path("pp_test.eu5"), 13370401, 12) == "pp_test"
+
+
 def test_parse_ingame_date() -> None:
     assert parse_ingame_date("1346.3.1") == (1346, 3, 1)
     assert parse_ingame_date("not-a-date") == (None, None, None)
