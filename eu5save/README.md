@@ -134,6 +134,10 @@ game patch from a few saves spread over the timeline.
 - `country_tariffs` (country_id, direction import/export, good, rate): EU5 1.4 trade policies
   (`goods_import_tariffs` / `goods_export_tariffs`; > 0 tariff, < 0 subvention). `country_ai` carries
   `trade_policy_strategy` (`automated_trade_policy_strategy`) and `last_months_tariff_income`.
+- `country_ai` also carries `last_months_building_maintenance`, `last_months_fort_maintenance`, `last_months_subject_tax`,
+  `last_months_foreign_building_income`, `monthly_trade_balance`, `monthly_trade_value`, `last_month_gold_income` and
+  `monthly_gold` (the last 12 months of income, oldest first, comma-joined): the AI closes its buildings without goods
+  output when building maintenance passes a share of its monthly income (constructor `tools/ai_maintenance_sim.py`).
 - `location_pop_changes` (location_id, pop_type, cause, amount): last month's population change per location and pop
   type by cause (`population.pop_stats.<type>.changes`, k people): Reproduction, Starvation, MigrationIn/Out,
   PromotionIn/Out, DemotionIn/Out, Assimilation, Conversion, LeviesIn/Out, SlaveTrade, Disease, Events. One month

@@ -1107,6 +1107,14 @@ fn country_ai_table(tape: Option<&Tape>) -> Table {
     ];
     let mut societal: Vec<Vec<Option<f64>>> = vec![Vec::new(); SOCIETAL.len()];
     let mut tax_income = Vec::new();
+    // Last month's building / fort maintenance (the AI closes non-producing buildings when building maintenance
+    // exceeds a share of income), subject tax and foreign building income.
+    let (mut building_maintenance, mut fort_maintenance) = (Vec::new(), Vec::new());
+    let (mut subject_tax, mut foreign_building_income) = (Vec::new(), Vec::new());
+    // monthly_trade_balance: the AI's building maintenance budget is a share of max(trade balance, 0) + tax.
+    let (mut trade_balance, mut trade_value, mut gold_income) = (Vec::new(), Vec::new(), Vec::new());
+    // economy.monthly_gold: the last 12 months of gold, oldest first, comma-joined.
+    let mut monthly_gold = Vec::new();
     if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
         for entry in tape.entries(database) {
             if !tape.is_block(entry.value) {
@@ -1119,10 +1127,20 @@ fn country_ai_table(tape: Option<&Tape>) -> Table {
                 societal[k].push(tape.to_float(values, name.as_bytes()));
             }
             tax_income.push(tape.to_float(d, b"last_months_tax_income"));
+            building_maintenance.push(tape.to_float(d, b"last_months_building_maintenance"));
+            fort_maintenance.push(tape.to_float(d, b"last_months_fort_maintenance"));
+            subject_tax.push(tape.to_float(d, b"last_months_subject_tax"));
+            foreign_building_income.push(tape.to_float(d, b"last_months_foreign_building_income"));
+            trade_balance.push(tape.to_float(d, b"monthly_trade_balance"));
+            trade_value.push(tape.to_float(d, b"monthly_trade_value"));
+            gold_income.push(tape.to_float(d, b"last_month_gold_income"));
             let economy = tape.first_block(d, b"economy");
             let currency = tape.first_block(d, b"currency_data");
             let memory = tape.first_block(d, b"ai_memory");
             let maintenances = tape.first_block(economy, b"maintenances");
+            monthly_gold.push(tape.first_block(economy, b"monthly_gold").map(|list| {
+                tape.list_scalars(list).filter_map(|v| v.to_float()).map(|v| v.to_string()).collect::<Vec<_>>().join(",")
+            }));
             for (k, name) in SLIDERS.iter().enumerate() {
                 sliders[k].push(tape.to_float(maintenances, format!("{name}Maintenance").as_bytes()));
             }
@@ -1180,6 +1198,14 @@ fn country_ai_table(tape: Option<&Tape>) -> Table {
     table.push("trade_policy_strategy", Column::Str(trade_policy_strategy));
     table.push("last_months_tariff_income", Column::Float(tariff_income));
     table.push("last_months_tax_income", Column::Float(tax_income));
+    table.push("last_months_building_maintenance", Column::Float(building_maintenance));
+    table.push("last_months_fort_maintenance", Column::Float(fort_maintenance));
+    table.push("last_months_subject_tax", Column::Float(subject_tax));
+    table.push("last_months_foreign_building_income", Column::Float(foreign_building_income));
+    table.push("monthly_trade_balance", Column::Float(trade_balance));
+    table.push("monthly_trade_value", Column::Float(trade_value));
+    table.push("last_month_gold_income", Column::Float(gold_income));
+    table.push("monthly_gold", Column::Str(monthly_gold));
     for (name, values) in SOCIETAL.iter().zip(societal) {
         table.push(&format!("sv_{name}"), Column::Float(values));
     }
