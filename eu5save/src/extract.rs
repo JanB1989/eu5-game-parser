@@ -249,6 +249,36 @@ fn location_variables_table(tape: &Tape) -> Table {
     table
 }
 
+/// Per-location tax by estate: estate_tax.<estate> (collected) and estate_possible_tax.<estate> (at full control).
+/// The split shows each estate's wealth share after peasant enfranchisement moved part of the peasants' to the nobles.
+fn location_estate_tax_table(tape: &Tape) -> Table {
+    let (mut loc, mut estate, mut tax, mut possible) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    if let Some(locations) = tape.first_block(Some(tape.root), b"locations") {
+        for entry in tape.entries(locations) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let Some(location_id) = key_int(tape, entry.key) else { continue };
+            let d = Some(entry.value);
+            let collected = tape.first_block(d, b"estate_tax");
+            let Some(possible_block) = tape.first_block(d, b"estate_possible_tax") else { continue };
+            for item in tape.entries(possible_block) {
+                let name = tape.text(item.key).into_owned();
+                loc.push(Some(location_id));
+                tax.push(tape.to_float(collected, name.as_bytes()));
+                possible.push(tape.to_float(Some(possible_block), name.as_bytes()));
+                estate.push(Some(name));
+            }
+        }
+    }
+    let mut table = Table::new();
+    table.push("location_id", Column::Int(loc));
+    table.push("estate", Column::Str(estate));
+    table.push("tax", Column::Float(tax));
+    table.push("possible_tax", Column::Float(possible));
+    table
+}
+
 /// Per-location war state: last controller change (date), previous controller (country id), last looted (date).
 fn location_war_table(tape: &Tape) -> Table {
     let (mut loc, mut changed, mut previous, mut looted) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -1041,6 +1071,16 @@ fn country_ai_table(tape: Option<&Tape>) -> Table {
     let mut tax_rates: Vec<Vec<Option<f64>>> = vec![Vec::new(); ESTATES.len()];
     // Current country rank = last entry of country_rank_history (rank_county, rank_duchy, rank_kingdom, rank_empire).
     let mut country_rank = Vec::new();
+    // Societal values (government.societal_values.<left>_vs_<right>, -100 left .. +100 right; absent = 0 or not unlocked).
+    const SOCIETAL: [&str; 17] = [
+        "absolutism_vs_liberalism", "aristocracy_vs_plutocracy", "belligerent_vs_conciliatory",
+        "capital_economy_vs_traditional_economy", "centralization_vs_decentralization", "individualism_vs_communalism",
+        "land_vs_naval", "latinization_vs_hellenization", "mercantilism_vs_free_trade", "mysticism_vs_jurisprudence",
+        "offensive_vs_defensive", "outward_vs_inward", "quality_vs_quantity", "serfdom_vs_free_subjects",
+        "sinicized_vs_unsinicized", "spiritualist_vs_humanist", "traditionalist_vs_innovative",
+    ];
+    let mut societal: Vec<Vec<Option<f64>>> = vec![Vec::new(); SOCIETAL.len()];
+    let mut tax_income = Vec::new();
     if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
         for entry in tape.entries(database) {
             if !tape.is_block(entry.value) {
@@ -1048,6 +1088,11 @@ fn country_ai_table(tape: Option<&Tape>) -> Table {
             }
             let Some(country_id) = key_int(tape, entry.key) else { continue };
             let d = Some(entry.value);
+            let values = tape.first_block(tape.first_block(d, b"government"), b"societal_values");
+            for (k, name) in SOCIETAL.iter().enumerate() {
+                societal[k].push(tape.to_float(values, name.as_bytes()));
+            }
+            tax_income.push(tape.to_float(d, b"last_months_tax_income"));
             let economy = tape.first_block(d, b"economy");
             let currency = tape.first_block(d, b"currency_data");
             let memory = tape.first_block(d, b"ai_memory");
@@ -1108,6 +1153,10 @@ fn country_ai_table(tape: Option<&Tape>) -> Table {
     }
     table.push("trade_policy_strategy", Column::Str(trade_policy_strategy));
     table.push("last_months_tariff_income", Column::Float(tariff_income));
+    table.push("last_months_tax_income", Column::Float(tax_income));
+    for (name, values) in SOCIETAL.iter().zip(societal) {
+        table.push(&format!("sv_{name}"), Column::Float(values));
+    }
     table
 }
 
@@ -1280,6 +1329,9 @@ fn estates_table(tape: Option<&Tape>) -> Table {
     let (mut id, mut country, mut kind, mut gold, mut balance) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (mut satisfaction, mut building, mut location, mut road) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (mut building_expense, mut invest_expense, mut taxable_income) = (Vec::new(), Vec::new(), Vec::new());
+    // The rest of last month's ledger (last_month.<field>): income by source, taxes paid, pop upkeep.
+    const LEDGER: [&str; 6] = ["uncontrolled_income", "city_income", "trade_income", "interest_income", "paid_taxes", "pop_expense"];
+    let mut ledger: Vec<Vec<Option<f64>>> = vec![Vec::new(); LEDGER.len()];
     if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
         for entry in tape.entries(database) {
             if !tape.is_block(entry.value) {
@@ -1288,6 +1340,9 @@ fn estates_table(tape: Option<&Tape>) -> Table {
             let Some(eid) = key_int(tape, entry.key) else { continue };
             let d = Some(entry.value);
             let last = tape.first_block(d, b"last_month");
+            for (k, name) in LEDGER.iter().enumerate() {
+                ledger[k].push(tape.to_float(last, name.as_bytes()));
+            }
             id.push(Some(eid));
             country.push(tape.to_int(d, b"country"));
             kind.push(tape.scalar_string(d, b"estate_type"));
@@ -1315,6 +1370,9 @@ fn estates_table(tape: Option<&Tape>) -> Table {
     table.push("building_expense", Column::Float(building_expense));
     table.push("invest_expense", Column::Float(invest_expense));
     table.push("taxable_income", Column::Float(taxable_income));
+    for (name, values) in LEDGER.iter().zip(ledger) {
+        table.push(name, Column::Float(values));
+    }
     table
 }
 
@@ -1460,6 +1518,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
 
     let located = locations_table(&locations, &slugs, &pops);
     let location_variables = location_variables_table(&locations);
+    let location_estate_tax = location_estate_tax_table(&locations);
     let location_war = location_war_table(&locations);
     let location_pop_changes = location_pop_changes_table(&locations);
     timed_modifiers_rows(&locations, locations.first_block(Some(locations.root), b"locations"), "location", &mut timed);
@@ -1551,6 +1610,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("buildings_raw", buildings_table),
             ("building_method_inputs", building_method_inputs),
             ("location_variables", location_variables),
+            ("location_estate_tax", location_estate_tax),
             ("location_war", location_war),
             ("location_pop_changes", location_pop_changes),
             ("timed_modifiers", timed_modifiers),
