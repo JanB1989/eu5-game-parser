@@ -19,13 +19,14 @@ pub const REFERENCE_SECTIONS: [&str; 4] = ["population", "countries", "provinces
 /// Small optional sections (languages and cultures; older saves may lack them).
 pub const LANGUAGE_SECTIONS: [&str; 4] = ["language_manager", "culture_manager", "road_network", "religion_manager"];
 /// Optional sections read for the AI building study (constructions in progress).
-pub const AI_SECTIONS: [&str; 6] = [
+pub const AI_SECTIONS: [&str; 7] = [
     "construction_manager",
     "war_manager",
     "estate_manager",
     "disaster_manager",
     "trade_manager",
     "trade_path_manager",
+    "townrights_manager",
 ];
 pub const POP_TYPES: [&str; 8] = ["nobles", "clergy", "burghers", "laborers", "soldiers", "peasants", "slaves", "tribesmen"];
 
@@ -434,6 +435,28 @@ fn disasters_table(tape: Option<&Tape>) -> Table {
     table.push("owner", Column::Int(owner));
     table.push("start", Column::Str(start));
     table.push("status", Column::Str(status));
+    table
+}
+
+/// `townrights_manager.database`: town_right_id, location_id, type. Ids grow with every grant, so a right that was
+/// revoked and granted again (or replaced) shows up under a new id.
+fn town_rights_table(tape: Option<&Tape>) -> Table {
+    let (mut id, mut location, mut kind) = (Vec::new(), Vec::new(), Vec::new());
+    if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
+        for entry in tape.entries(database) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let d = Some(entry.value);
+            id.push(key_int(tape, entry.key));
+            location.push(tape.to_int(d, b"location"));
+            kind.push(tape.scalar_string(d, b"type"));
+        }
+    }
+    let mut table = Table::new();
+    table.push("town_right_id", Column::Int(id));
+    table.push("location_id", Column::Int(location));
+    table.push("type", Column::Str(kind));
     table
 }
 
@@ -1115,6 +1138,8 @@ fn country_ai_table(tape: Option<&Tape>) -> Table {
     let (mut trade_balance, mut trade_value, mut gold_income) = (Vec::new(), Vec::new(), Vec::new());
     // economy.monthly_gold: the last 12 months of gold, oldest first, comma-joined.
     let mut monthly_gold = Vec::new();
+    // ai_memory.cooldowns.town_rights: date of the AI's last town right change (AI_TOWN_RIGHTS_COOLDOWN runs from it).
+    let mut town_rights_cooldown = Vec::new();
     if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
         for entry in tape.entries(database) {
             if !tape.is_block(entry.value) {
@@ -1167,6 +1192,7 @@ fn country_ai_table(tape: Option<&Tape>) -> Table {
             ));
             bankrupt.push(tape.scalar_string(economy, b"bankrupt"));
             war_exhaustion.push(tape.to_float(currency, b"war_exhaustion"));
+            town_rights_cooldown.push(tape.scalar_string(tape.first_block(memory, b"cooldowns"), b"town_rights"));
             trade_policy_strategy.push(tape.scalar_string(d, b"automated_trade_policy_strategy"));
             tariff_income.push(tape.to_float(d, b"last_months_tariff_income"));
         }
@@ -1206,6 +1232,7 @@ fn country_ai_table(tape: Option<&Tape>) -> Table {
     table.push("monthly_trade_value", Column::Float(trade_value));
     table.push("last_month_gold_income", Column::Float(gold_income));
     table.push("monthly_gold", Column::Str(monthly_gold));
+    table.push("town_rights_cooldown", Column::Str(town_rights_cooldown));
     for (name, values) in SOCIETAL.iter().zip(societal) {
         table.push(&format!("sv_{name}"), Column::Float(values));
     }
@@ -1521,6 +1548,10 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
         true => estates_table(Some(&parse("estate_manager")?)),
         false => estates_table(None),
     };
+    let town_rights = match sections.contains_key("townrights_manager") {
+        true => town_rights_table(Some(&parse("townrights_manager")?)),
+        false => town_rights_table(None),
+    };
     let war_participants = match sections.contains_key("war_manager") {
         true => war_participants_table(Some(&parse("war_manager")?)),
         false => war_participants_table(None),
@@ -1657,6 +1688,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("trades", trades),
             ("merchants", merchants),
             ("estates", estates),
+            ("town_rights", town_rights),
             ("locations_raw", located.table),
             ("markets_raw", markets_table),
             ("market_goods_raw", goods_table),
@@ -1696,6 +1728,15 @@ mod tests {
         assert_eq!(rows.modifier, vec![Some("looted".to_string()), Some("x".to_string())]);
         assert_eq!(rows.size, vec![Some(1.0), Some(0.5)]);
         assert_eq!(rows.into_table().rows(), 2);
+    }
+
+    #[test]
+    fn town_rights_rows_per_granted_right() {
+        let text = b"{ database = { 38 = { location = 1066 type = magdeburg_rights_town_rights } 41 = { location = 7 type = tooling_charter } } }";
+        let tape = Tape::parse(text, 0, text.len()).unwrap();
+        let table = town_rights_table(Some(&tape));
+        assert_eq!(table.rows(), 2);
+        assert_eq!(town_rights_table(None).rows(), 0);
     }
 
     #[test]
