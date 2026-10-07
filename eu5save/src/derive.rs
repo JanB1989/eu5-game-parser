@@ -47,6 +47,11 @@ pub fn finish(mut extracted: Extracted, game: &GameData) -> Vec<(&'static str, T
     let merchants = take("merchants");
     let estates = take("estates");
     let town_rights = take("town_rights");
+    let industry_promotions = take("industry_promotions");
+    let subunits = take("subunits");
+    let explorations = take("explorations");
+    let colonies = take("colonies");
+    let explorers = take("explorers");
     let building_method_inputs = take("building_method_inputs");
     let countries_raw = take("countries_raw");
     let subjects_raw = take("subjects_raw");
@@ -81,6 +86,11 @@ pub fn finish(mut extracted: Extracted, game: &GameData) -> Vec<(&'static str, T
         ("location_estate_tax", location_estate_tax),
         ("location_institutions", location_institutions),
         ("town_rights", town_rights),
+        ("industry_promotions", industry_promotions),
+        ("subunits", subunits),
+        ("explorations", explorations),
+        ("colonies", colonies),
+        ("explorers", explorers),
         ("location_war", location_war),
         ("location_pop_changes", location_pop_changes),
         ("timed_modifiers", timed_modifiers),

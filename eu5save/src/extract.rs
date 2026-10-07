@@ -19,7 +19,7 @@ pub const REFERENCE_SECTIONS: [&str; 4] = ["population", "countries", "provinces
 /// Small optional sections (languages and cultures; older saves may lack them).
 pub const LANGUAGE_SECTIONS: [&str; 4] = ["language_manager", "culture_manager", "road_network", "religion_manager"];
 /// Optional sections read for the AI building study (constructions in progress).
-pub const AI_SECTIONS: [&str; 7] = [
+pub const AI_SECTIONS: [&str; 12] = [
     "construction_manager",
     "war_manager",
     "estate_manager",
@@ -27,6 +27,11 @@ pub const AI_SECTIONS: [&str; 7] = [
     "trade_manager",
     "trade_path_manager",
     "townrights_manager",
+    "industrypromotions_manager",
+    "subunit_manager",
+    "exploration_manager",
+    "colony_manager",
+    "character_db",
 ];
 pub const POP_TYPES: [&str; 8] = ["nobles", "clergy", "burghers", "laborers", "soldiers", "peasants", "slaves", "tribesmen"];
 
@@ -457,6 +462,195 @@ fn town_rights_table(tape: Option<&Tape>) -> Table {
     table.push("town_right_id", Column::Int(id));
     table.push("location_id", Column::Int(location));
     table.push("type", Column::Str(kind));
+    table
+}
+
+/// `industrypromotions_manager.database` (EU5 1.4 Promote Industry): industry_promotion_id, country_id, area,
+/// type (industry_types key). One row per standing promotion; ids grow with every grant.
+fn industry_promotions_table(tape: Option<&Tape>) -> Table {
+    let (mut id, mut country, mut area, mut kind) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
+        for entry in tape.entries(database) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let d = Some(entry.value);
+            id.push(key_int(tape, entry.key));
+            country.push(tape.to_int(d, b"country"));
+            area.push(tape.scalar_string(d, b"area"));
+            kind.push(tape.scalar_string(d, b"type"));
+        }
+    }
+    let mut table = Table::new();
+    table.push("industry_promotion_id", Column::Int(id));
+    table.push("country_id", Column::Int(country));
+    table.push("area", Column::Str(area));
+    table.push("type", Column::Str(kind));
+    table
+}
+
+/// `exploration_manager.database`: one row per running exploration. exploration_id, country_id, character_id (the
+/// explorer), area (target area), from / to / location (location ids of the route and the explorer now), progress.
+fn explorations_table(tape: Option<&Tape>) -> Table {
+    let (mut id, mut country, mut character, mut area) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut from, mut to, mut location, mut progress) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
+        for entry in tape.entries(database) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let d = Some(entry.value);
+            id.push(key_int(tape, entry.key));
+            country.push(tape.to_int(d, b"country"));
+            character.push(tape.to_int(d, b"character"));
+            area.push(tape.scalar_string(d, b"area"));
+            from.push(tape.to_int(d, b"from"));
+            to.push(tape.to_int(d, b"to"));
+            location.push(tape.to_int(d, b"location"));
+            progress.push(tape.to_float(d, b"progress"));
+        }
+    }
+    let mut table = Table::new();
+    table.push("exploration_id", Column::Int(id));
+    table.push("country_id", Column::Int(country));
+    table.push("character_id", Column::Int(character));
+    table.push("area", Column::Str(area));
+    table.push("from", Column::Int(from));
+    table.push("to", Column::Int(to));
+    table.push("location", Column::Int(location));
+    table.push("progress", Column::Float(progress));
+    table
+}
+
+/// `colony_manager.database`: one row per colonial charter. colony_id, country_id, prov (target province key), target
+/// (location id being settled), months, migrations (number of additional_migrations entries).
+fn colonies_table(tape: Option<&Tape>) -> Table {
+    let (mut id, mut country, mut prov, mut target) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut months, mut migrations) = (Vec::new(), Vec::new());
+    if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
+        for entry in tape.entries(database) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let d = Some(entry.value);
+            id.push(key_int(tape, entry.key));
+            country.push(tape.to_int(d, b"country"));
+            prov.push(tape.scalar_string(d, b"prov"));
+            target.push(tape.to_int(d, b"target"));
+            months.push(tape.to_int(d, b"months"));
+            migrations.push(tape.first_block(d, b"additional_migrations").map(|b| tape.entries(b).len() as i64));
+        }
+    }
+    let mut table = Table::new();
+    table.push("colony_id", Column::Int(id));
+    table.push("country_id", Column::Int(country));
+    table.push("prov", Column::Str(prov));
+    table.push("target", Column::Int(target));
+    table.push("months", Column::Int(months));
+    table.push("migrations", Column::Int(migrations));
+    table
+}
+
+/// `character_db.database`: living characters that are explorers (`explorer_trait`) or lead an exploration. character_id,
+/// country_id, explorer_trait, exploration (exploration id), exploration_construction (construction id), adm, dip, mil,
+/// birth_date.
+fn explorers_table(tape: Option<&Tape>) -> Table {
+    let (mut id, mut country, mut trait_, mut exploration) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut construction, mut adm, mut dip, mut mil, mut birth) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
+        for entry in tape.entries(database) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let d = Some(entry.value);
+            if tape.first_block(d, b"death_data").is_some() {
+                continue;
+            }
+            let alive = tape.first_block(d, b"alive_data");
+            let t = tape.scalar_string(d, b"explorer_trait");
+            let e = tape.to_int(alive, b"exploration");
+            let c = tape.to_int(alive, b"exploration_construction");
+            if t.is_none() && e.is_none() && c.is_none() {
+                continue;
+            }
+            id.push(key_int(tape, entry.key));
+            country.push(tape.to_int(d, b"country"));
+            trait_.push(t);
+            exploration.push(e);
+            construction.push(c);
+            adm.push(tape.to_float(d, b"adm"));
+            dip.push(tape.to_float(d, b"dip"));
+            mil.push(tape.to_float(d, b"mil"));
+            birth.push(tape.scalar_string(d, b"birth_date"));
+        }
+    }
+    let mut table = Table::new();
+    table.push("character_id", Column::Int(id));
+    table.push("country_id", Column::Int(country));
+    table.push("explorer_trait", Column::Str(trait_));
+    table.push("exploration", Column::Int(exploration));
+    table.push("exploration_construction", Column::Int(construction));
+    table.push("adm", Column::Float(adm));
+    table.push("dip", Column::Float(dip));
+    table.push("mil", Column::Float(mil));
+    table.push("birth_date", Column::Str(birth));
+    table
+}
+
+/// `subunit_manager.database`: one row per regiment or ship. subunit_id, owner, controller, unit (the army or fleet
+/// it serves in), type (unit_types key), strength (0..1; the save leaves it out at full strength, so missing = 1),
+/// morale, experience, home (location the subunit was raised in), levy (it lists the pops it was raised from: a
+/// levy, not a regular), mercenary (the mercenary company id, else null), demand (its goods demand, e.g.
+/// early_heavy_infantry_maintenance), missing_goods (sum of its missing.<good> shares).
+fn subunits_table(tape: Option<&Tape>) -> Table {
+    let mut id = Vec::new();
+    let (mut owner, mut controller, mut unit, mut kind) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut strength, mut morale, mut experience, mut home) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut levy, mut mercenary, mut demand, mut missing_goods) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
+        for entry in tape.entries(database) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let d = Some(entry.value);
+            id.push(key_int(tape, entry.key));
+            owner.push(tape.to_int(d, b"owner"));
+            controller.push(tape.to_int(d, b"controller"));
+            unit.push(tape.to_int(d, b"unit"));
+            kind.push(tape.scalar_string(d, b"type"));
+            strength.push(Some(tape.to_float(d, b"strength").unwrap_or(1.0)));
+            morale.push(tape.to_float(d, b"morale"));
+            experience.push(tape.to_float(d, b"experience"));
+            home.push(tape.to_int(d, b"home"));
+            levy.push(Some(tape.first(entry.value, b"levies").is_some()));
+            mercenary.push(tape.to_int(d, b"mercenary"));
+            let missing = tape.first_block(d, b"missing");
+            demand.push(tape.scalar_string(missing, b"demand"));
+            let mut short = None;
+            if let Some(block) = missing {
+                for good in tape.entries(block) {
+                    if let Some(value) = tape.to_float(missing, tape.raw(good.key)) {
+                        short = Some(short.unwrap_or(0.0) + value);
+                    }
+                }
+            }
+            missing_goods.push(short);
+        }
+    }
+    let mut table = Table::new();
+    table.push("subunit_id", Column::Int(id));
+    table.push("owner", Column::Int(owner));
+    table.push("controller", Column::Int(controller));
+    table.push("unit", Column::Int(unit));
+    table.push("type", Column::Str(kind));
+    table.push("strength", Column::Float(strength));
+    table.push("morale", Column::Float(morale));
+    table.push("experience", Column::Float(experience));
+    table.push("home", Column::Int(home));
+    table.push("levy", Column::Bool(levy));
+    table.push("mercenary", Column::Int(mercenary));
+    table.push("demand", Column::Str(demand));
+    table.push("missing_goods", Column::Float(missing_goods));
     table
 }
 
@@ -1140,6 +1334,8 @@ fn country_ai_table(tape: Option<&Tape>) -> Table {
     let mut monthly_gold = Vec::new();
     // ai_memory.cooldowns.town_rights: date of the AI's last town right change (AI_TOWN_RIGHTS_COOLDOWN runs from it).
     let mut town_rights_cooldown = Vec::new();
+    // ai_memory.cooldowns.industry_promotion (same clock as town_rights) and counters.IndustryPromotions.
+    let (mut industry_promotion_cooldown, mut industry_promotions_count) = (Vec::new(), Vec::new());
     if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
         for entry in tape.entries(database) {
             if !tape.is_block(entry.value) {
@@ -1193,6 +1389,9 @@ fn country_ai_table(tape: Option<&Tape>) -> Table {
             bankrupt.push(tape.scalar_string(economy, b"bankrupt"));
             war_exhaustion.push(tape.to_float(currency, b"war_exhaustion"));
             town_rights_cooldown.push(tape.scalar_string(tape.first_block(memory, b"cooldowns"), b"town_rights"));
+            industry_promotion_cooldown
+                .push(tape.scalar_string(tape.first_block(memory, b"cooldowns"), b"industry_promotion"));
+            industry_promotions_count.push(tape.to_int(tape.first_block(d, b"counters"), b"IndustryPromotions"));
             trade_policy_strategy.push(tape.scalar_string(d, b"automated_trade_policy_strategy"));
             tariff_income.push(tape.to_float(d, b"last_months_tariff_income"));
         }
@@ -1233,6 +1432,8 @@ fn country_ai_table(tape: Option<&Tape>) -> Table {
     table.push("last_month_gold_income", Column::Float(gold_income));
     table.push("monthly_gold", Column::Str(monthly_gold));
     table.push("town_rights_cooldown", Column::Str(town_rights_cooldown));
+    table.push("industry_promotion_cooldown", Column::Str(industry_promotion_cooldown));
+    table.push("industry_promotions_count", Column::Int(industry_promotions_count));
     for (name, values) in SOCIETAL.iter().zip(societal) {
         table.push(&format!("sv_{name}"), Column::Float(values));
     }
@@ -1246,6 +1447,7 @@ fn constructions_table(tape: Option<&Tape>) -> Table {
     let (mut road_type, mut road_target, mut rank, mut upgrade_rgo, mut gold_spent) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut demand = Vec::new();
+    let (mut exploration_area, mut explorer) = (Vec::new(), Vec::new());
     if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
         for entry in tape.entries(database) {
             if !tape.is_block(entry.value) {
@@ -1269,6 +1471,8 @@ fn constructions_table(tape: Option<&Tape>) -> Table {
             upgrade_rgo.push(tape.to_bool(d, b"upgrade_rgo"));
             gold_spent.push(tape.to_float(tape.first_block(d, b"actual_currency_spent"), b"gold"));
             demand.push(tape.scalar_string(d, b"demand"));
+            exploration_area.push(tape.scalar_string(d, b"exploration_area"));
+            explorer.push(tape.to_int(d, b"explorer"));
         }
     }
     let mut table = Table::new();
@@ -1288,6 +1492,8 @@ fn constructions_table(tape: Option<&Tape>) -> Table {
     table.push("upgrade_rgo", Column::Bool(upgrade_rgo));
     table.push("gold_spent", Column::Float(gold_spent));
     table.push("demand", Column::Str(demand));
+    table.push("exploration_area", Column::Str(exploration_area));
+    table.push("explorer", Column::Int(explorer));
     table
 }
 
@@ -1552,6 +1758,26 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
         true => town_rights_table(Some(&parse("townrights_manager")?)),
         false => town_rights_table(None),
     };
+    let industry_promotions = match sections.contains_key("industrypromotions_manager") {
+        true => industry_promotions_table(Some(&parse("industrypromotions_manager")?)),
+        false => industry_promotions_table(None),
+    };
+    let subunits = match sections.contains_key("subunit_manager") {
+        true => subunits_table(Some(&parse("subunit_manager")?)),
+        false => subunits_table(None),
+    };
+    let explorations = match sections.contains_key("exploration_manager") {
+        true => explorations_table(Some(&parse("exploration_manager")?)),
+        false => explorations_table(None),
+    };
+    let colonies = match sections.contains_key("colony_manager") {
+        true => colonies_table(Some(&parse("colony_manager")?)),
+        false => colonies_table(None),
+    };
+    let explorers = match sections.contains_key("character_db") {
+        true => explorers_table(Some(&parse("character_db")?)),
+        false => explorers_table(None),
+    };
     let war_participants = match sections.contains_key("war_manager") {
         true => war_participants_table(Some(&parse("war_manager")?)),
         false => war_participants_table(None),
@@ -1689,6 +1915,11 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("merchants", merchants),
             ("estates", estates),
             ("town_rights", town_rights),
+            ("industry_promotions", industry_promotions),
+            ("subunits", subunits),
+            ("explorations", explorations),
+            ("colonies", colonies),
+            ("explorers", explorers),
             ("locations_raw", located.table),
             ("markets_raw", markets_table),
             ("market_goods_raw", goods_table),
@@ -1737,6 +1968,24 @@ mod tests {
         let table = town_rights_table(Some(&tape));
         assert_eq!(table.rows(), 2);
         assert_eq!(town_rights_table(None).rows(), 0);
+    }
+
+    #[test]
+    fn industry_promotions_rows_per_promotion() {
+        let text = b"{ database = { 3 = { country = 1839 area = upper_saxony_area type = crafts } 4 = none 9 = { country = 7 area = x_area type = textiles } } }";
+        let tape = Tape::parse(text, 0, text.len()).unwrap();
+        let table = industry_promotions_table(Some(&tape));
+        assert_eq!(table.rows(), 2);
+        assert_eq!(industry_promotions_table(None).rows(), 0);
+    }
+
+    #[test]
+    fn subunits_rows_flag_levies_and_default_full_strength() {
+        let text = b"{ database = { 5 = { owner = 7 unit = 2 type = a_footmen home = 30 levies = { 17272 17273 } missing = { demand = levy_maintenance cloth = 0.25 salt = 0.5 } } 6 = none 9 = { owner = 8 unit = 3 type = a_pikemen strength = 0.5 home = 31 mercenary = 234881033 missing = { demand = pikemen_maintenance } } } }";
+        let tape = Tape::parse(text, 0, text.len()).unwrap();
+        let table = subunits_table(Some(&tape));
+        assert_eq!(table.rows(), 2);
+        assert_eq!(subunits_table(None).rows(), 0);
     }
 
     #[test]

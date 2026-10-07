@@ -12,7 +12,7 @@ and the newest file in each mod folder), so the first question on a save takes a
 Tables (engine names; see eu5save/README.md and SAVE_SCHEMA.tsv): locations (with area/region/super_region),
 buildings (+ location hierarchy), markets, market_goods, market_food, rgo_flows, pops (+ location, culture,
 religion names), cultures, religions, languages, roads, location_variables, countries_raw, subjects_raw, provinces_raw,
-province_food, country_ai, country_tariffs, location_war, location_institutions, town_rights, location_pop_changes, timed_modifiers, disasters, trades, merchants, ...
+province_food, country_ai, country_tariffs, location_war, location_institutions, town_rights, industry_promotions, subunits, explorations, colonies, explorers, location_pop_changes, timed_modifiers, disasters, trades, merchants, ...
 """
 
 from __future__ import annotations
