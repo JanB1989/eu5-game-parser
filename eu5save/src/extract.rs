@@ -1499,8 +1499,35 @@ fn constructions_table(tape: Option<&Tape>) -> Table {
 
 /// One row per trade (trade_manager.database), joined with its path (trade_path_manager.database): good, size,
 /// merchant capacity, power, cached profit per trade capacity, owning country, from/to market and path cost.
+/// EU5 1.4: `capacity` is the MARKET id whose merchant capacity the trade uses (16777216 = none) and `size` the
+/// capacity used; the owner is `trade_owner` (1.3: the path's `country`); path costs moved to
+/// `trade_path_manager.market_pair_costs[]` (from, to market): `cost` = TRADE_PATH_TRAVEL_COST_MULT x the summed raw
+/// components trade_port/sea/land/mixed_cost (the components feed the trade range check, without the multiplier).
 fn trades_table(trades: Option<&Tape>, paths: Option<&Tape>) -> Table {
     use std::collections::HashMap;
+    // (from market, to market) -> (cost, port, sea, land, mixed), EU5 1.4
+    let mut pair_cost: HashMap<(i64, i64), [Option<f64>; 5]> = HashMap::new();
+    if let Some(tape) = paths {
+        if let Some(pairs) = tape.first_block(Some(tape.root), b"market_pair_costs") {
+            for item in tape.items(pairs) {
+                if !tape.is_block(*item) {
+                    continue;
+                }
+                let p = Some(*item);
+                let (Some(from), Some(to)) = (tape.to_int(p, b"from"), tape.to_int(p, b"to")) else { continue };
+                pair_cost.insert(
+                    (from, to),
+                    [
+                        tape.to_float(p, b"cost"),
+                        tape.to_float(p, b"trade_port_cost"),
+                        tape.to_float(p, b"trade_sea_cost"),
+                        tape.to_float(p, b"trade_land_cost"),
+                        tape.to_float(p, b"trade_mixed_cost"),
+                    ],
+                );
+            }
+        }
+    }
     // path id -> (country, from market, to market, from location, to location, cost)
     let mut path_info: HashMap<i64, (Option<i64>, Option<i64>, Option<i64>, Option<i64>, Option<i64>, Option<f64>)> = HashMap::new();
     if let Some((tape, database)) = paths.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
@@ -1527,6 +1554,7 @@ fn trades_table(trades: Option<&Tape>, paths: Option<&Tape>) -> Table {
     let (mut profit_tc, mut cached, mut effect, mut happened, mut path) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (mut country, mut from_m, mut to_m, mut from_l, mut to_l, mut cost) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut port_c, mut sea_c, mut land_c, mut mixed_c) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     if let Some((tape, database)) = trades.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
         for entry in tape.entries(database) {
             if !tape.is_block(entry.value) {
@@ -1546,12 +1574,21 @@ fn trades_table(trades: Option<&Tape>, paths: Option<&Tape>) -> Table {
             effect.push(tape.to_float(d, b"effect"));
             happened.push(tape.scalar_string(d, b"happened"));
             path.push(p);
-            country.push(info.0);
+            country.push(info.0.or_else(|| tape.to_int(d, b"trade_owner")));
             from_m.push(info.1);
             to_m.push(info.2);
             from_l.push(info.3);
             to_l.push(info.4);
-            cost.push(info.5);
+            let pair = match (info.1, info.2) {
+                (Some(f), Some(t)) => pair_cost.get(&(f, t)).copied(),
+                _ => None,
+            };
+            let pair = pair.unwrap_or([None; 5]);
+            cost.push(info.5.or(pair[0]));
+            port_c.push(pair[1]);
+            sea_c.push(pair[2]);
+            land_c.push(pair[3]);
+            mixed_c.push(pair[4]);
         }
     }
     let mut table = Table::new();
@@ -1571,6 +1608,10 @@ fn trades_table(trades: Option<&Tape>, paths: Option<&Tape>) -> Table {
     table.push("from_location", Column::Int(from_l));
     table.push("to_location", Column::Int(to_l));
     table.push("path_cost", Column::Float(cost));
+    table.push("trade_port_cost", Column::Float(port_c));
+    table.push("trade_sea_cost", Column::Float(sea_c));
+    table.push("trade_land_cost", Column::Float(land_c));
+    table.push("trade_mixed_cost", Column::Float(mixed_c));
     table
 }
 

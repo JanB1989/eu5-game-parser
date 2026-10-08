@@ -152,10 +152,15 @@ game patch from a few saves spread over the timeline.
   (`timed_modifiers.timed_modifiers`) of countries, provinces and locations; end 9999.1.1 = permanent. `disasters`
   (disaster_id, type, owner, start, status): `disaster_manager.database`.
 - `trades` (trade_id, good_id, size, capacity, power, cached_profit_tc, cached, effect, happened, trade_path, country_id,
-  from_market, to_market, from_location, to_location, path_cost): every trade (`trade_manager.database`) joined with
-  its path (`trade_path_manager`). `from_market` exports, `to_market` imports (checked against
-  `market_goods.demanded_Trade` / `supplied_Trade`, r 0.85-0.93); `cached` is the amount moved last month (null
-  when `happened` is null: the route did not run). `merchants` (market_id, country_id, capacity, used, power,
+  from_market, to_market, from_location, to_location, path_cost, trade_port_cost, trade_sea_cost, trade_land_cost,
+  trade_mixed_cost): every trade (`trade_manager.database`) joined with its path (`trade_path_manager`). `from_market`
+  exports, `to_market` imports (checked against `market_goods.demanded_Trade` / `supplied_Trade`, r 0.85-0.93);
+  `cached` is the amount moved last month (null when `happened` is null: the route did not run). `size` is the
+  merchant capacity used (`merchants.used` = sum of `size` per capacity market) and `capacity` is the MARKET id whose
+  capacity the trade uses (16777216 = none), not an amount. EU5 1.4: `country_id` comes from the trade's
+  `trade_owner` (1.3: the path's `country`) and the costs from `trade_path_manager.market_pair_costs[]` by (from, to)
+  market: `path_cost` = TRADE_PATH_TRAVEL_COST_MULT (10) x the sum of the four raw components; the engine's trade
+  range check uses the raw components (with the trader's sea/land efficiencies), not `path_cost`. `merchants` (market_id, country_id, capacity, used, power,
   original_capacity, original_power): each country's merchant capacity in a market (`market_manager.database.*.merchant`).
 - `provinces_raw` (province_id, province_definition, capital_location_id, owner_country_id): one row per province
   and owner (`provinces.database`; a province split between owners has one entry, with its own capital, per owner).
