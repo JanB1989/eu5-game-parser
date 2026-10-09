@@ -49,7 +49,8 @@ ENGINE_TABLES = (
 )
 # Engine-only tables the dataset stores per snapshot as they are: trade routes (from/to market, good, amount),
 # merchant capacity per market and country, the country economy (income, expense, sliders, war exhaustion) and the
-# institution spread per location and the town rights (one row per granted right).
+# institution spread per location, the town rights (one row per granted right), the industry promotions and the province
+# food pools (stock, capacity, monthly change, structural change, base consumption, growth terms).
 DATASET_ENGINE_TABLES = (
     "trades",
     "merchants",
@@ -57,6 +58,7 @@ DATASET_ENGINE_TABLES = (
     "location_institutions",
     "town_rights",
     "industry_promotions",
+    "province_food",
 )
 MAX_SAVES_PER_CALL = 40  # keeps the Windows command line well below its 32k character limit
 # Saves the engine parses at once. Each needs ~1 GB on the side that runs the engine (Windows for
