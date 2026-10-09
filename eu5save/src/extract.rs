@@ -19,7 +19,7 @@ pub const REFERENCE_SECTIONS: [&str; 4] = ["population", "countries", "provinces
 /// Small optional sections (languages and cultures; older saves may lack them).
 pub const LANGUAGE_SECTIONS: [&str; 4] = ["language_manager", "culture_manager", "road_network", "religion_manager"];
 /// Optional sections read for the AI building study (constructions in progress).
-pub const AI_SECTIONS: [&str; 13] = [
+pub const AI_SECTIONS: [&str; 14] = [
     "construction_manager",
     "war_manager",
     "estate_manager",
@@ -33,6 +33,7 @@ pub const AI_SECTIONS: [&str; 13] = [
     "colony_manager",
     "character_db",
     "situation_manager",
+    "international_organization_manager",
 ];
 pub const POP_TYPES: [&str; 8] = ["nobles", "clergy", "burghers", "laborers", "soldiers", "peasants", "slaves", "tribesmen"];
 
@@ -1730,6 +1731,37 @@ fn peace_offers_table(tape: Option<&Tape>) -> Table {
     table
 }
 
+/// One row per (international organization, special status, country): international_organization_manager.database.*.
+/// countries_with_special_status_v2 (e.g. japanese_emperor, elector, free_city).
+fn io_special_status_table(tape: Option<&Tape>) -> Table {
+    let (mut io, mut status, mut country) = (Vec::new(), Vec::new(), Vec::new());
+    if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
+        for entry in tape.entries(database) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let Some(io_id) = key_int(tape, entry.key) else { continue };
+            let Some(sp) = tape.first_block(Some(entry.value), b"countries_with_special_status_v2") else { continue };
+            for e in tape.entries(sp) {
+                if !tape.is_block(e.value) {
+                    continue;
+                }
+                let name = tape.text(e.key).to_string();
+                for sc in tape.list_scalars(e.value) {
+                    io.push(Some(io_id));
+                    status.push(Some(name.clone()));
+                    country.push(py_int(&sc.to_scalar_string()));
+                }
+            }
+        }
+    }
+    let mut table = Table::new();
+    table.push("io_id", Column::Int(io));
+    table.push("status", Column::Str(status));
+    table.push("country_id", Column::Int(country));
+    table
+}
+
 /// One row per situation (situation_manager.<name>): status (before/active/after), start and end dates.
 fn situations_table(tape: Option<&Tape>) -> Table {
     let (mut name, mut status, mut start, mut end) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -1963,6 +1995,10 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
         true => explorers_table(Some(&parse("character_db")?)),
         false => explorers_table(None),
     };
+    let io_special_status = match sections.contains_key("international_organization_manager") {
+        true => io_special_status_table(Some(&parse("international_organization_manager")?)),
+        false => io_special_status_table(None),
+    };
     let situations = match sections.contains_key("situation_manager") {
         true => situations_table(Some(&parse("situation_manager")?)),
         false => situations_table(None),
@@ -2106,6 +2142,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("wars", wars),
             ("peace_offers", peace_offers),
             ("situations", situations),
+            ("io_special_status", io_special_status),
             ("trades", trades),
             ("merchants", merchants),
             ("estates", estates),

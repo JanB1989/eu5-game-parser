@@ -46,6 +46,7 @@ pub fn finish(mut extracted: Extracted, game: &GameData) -> Vec<(&'static str, T
     let wars = take("wars");
     let peace_offers = take("peace_offers");
     let situations = take("situations");
+    let io_special_status = take("io_special_status");
     let trades = take("trades");
     let merchants = take("merchants");
     let estates = take("estates");
@@ -114,6 +115,7 @@ pub fn finish(mut extracted: Extracted, game: &GameData) -> Vec<(&'static str, T
         ("wars", wars),
         ("peace_offers", peace_offers),
         ("situations", situations),
+        ("io_special_status", io_special_status),
         ("trades", trades),
         ("merchants", merchants),
         ("estates", estates),
