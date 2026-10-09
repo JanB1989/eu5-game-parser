@@ -138,6 +138,9 @@ game patch from a few saves spread over the timeline.
   `last_months_foreign_building_income`, `monthly_trade_balance`, `monthly_trade_value`, `last_month_gold_income` and
   `monthly_gold` (the last 12 months of income, oldest first, comma-joined): the AI closes its buildings without goods
   output when building maintenance passes a share of its monthly income (constructor `tools/ai_maintenance_sim.py`).
+- `country_ai` reach and maritime columns (2026-10-09): `colonial_range`, `naval_range` (effective values),
+  `expected_navy_size`, `max_sailors`, `monthly_sailors`, `great_power_rank`, `tax_base` (last entry of
+  `historical_tax_base`; the AI's colonial charter gate compares tax base with AI_COLONIZE_TAX_BASE_THRESHOLD).
 - `location_pop_changes` (location_id, pop_type, cause, amount): last month's population change per location and pop
   type by cause (`population.pop_stats.<type>.changes`, k people): Reproduction, Starvation, MigrationIn/Out,
   PromotionIn/Out, DemotionIn/Out, Assimilation, Conversion, LeviesIn/Out, SlaveTrade, Disease, Events. One month
