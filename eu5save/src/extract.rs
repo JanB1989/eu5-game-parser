@@ -1731,7 +1731,7 @@ fn peace_offers_table(tape: Option<&Tape>) -> Table {
     table
 }
 
-/// One row per (international organization, special status, country): international_organization_manager.database.*.
+/// One row per (international organization, special status or "member", country): international_organization_manager.database.*.
 /// countries_with_special_status_v2 (e.g. japanese_emperor, elector, free_city).
 fn io_special_status_table(tape: Option<&Tape>) -> Table {
     let (mut io, mut status, mut country) = (Vec::new(), Vec::new(), Vec::new());
@@ -1741,6 +1741,13 @@ fn io_special_status_table(tape: Option<&Tape>) -> Table {
                 continue;
             }
             let Some(io_id) = key_int(tape, entry.key) else { continue };
+            if let Some(members) = tape.first_block(Some(entry.value), b"all_members") {
+                for sc in tape.list_scalars(members) {
+                    io.push(Some(io_id));
+                    status.push(Some("member".to_string()));
+                    country.push(py_int(&sc.to_scalar_string()));
+                }
+            }
             let Some(sp) = tape.first_block(Some(entry.value), b"countries_with_special_status_v2") else { continue };
             for e in tape.entries(sp) {
                 if !tape.is_block(e.value) {
