@@ -19,7 +19,7 @@ pub const REFERENCE_SECTIONS: [&str; 4] = ["population", "countries", "provinces
 /// Small optional sections (languages and cultures; older saves may lack them).
 pub const LANGUAGE_SECTIONS: [&str; 4] = ["language_manager", "culture_manager", "road_network", "religion_manager"];
 /// Optional sections read for the AI building study (constructions in progress).
-pub const AI_SECTIONS: [&str; 12] = [
+pub const AI_SECTIONS: [&str; 13] = [
     "construction_manager",
     "war_manager",
     "estate_manager",
@@ -32,6 +32,7 @@ pub const AI_SECTIONS: [&str; 12] = [
     "exploration_manager",
     "colony_manager",
     "character_db",
+    "situation_manager",
 ];
 pub const POP_TYPES: [&str; 8] = ["nobles", "clergy", "burghers", "laborers", "soldiers", "peasants", "slaves", "tribesmen"];
 
@@ -1729,6 +1730,29 @@ fn peace_offers_table(tape: Option<&Tape>) -> Table {
     table
 }
 
+/// One row per situation (situation_manager.<name>): status (before/active/after), start and end dates.
+fn situations_table(tape: Option<&Tape>) -> Table {
+    let (mut name, mut status, mut start, mut end) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    if let Some(tape) = tape {
+        for entry in tape.entries(tape.root) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let d = Some(entry.value);
+            name.push(Some(tape.text(entry.key).to_string()));
+            status.push(tape.scalar_string(d, b"status"));
+            start.push(tape.scalar_string(d, b"start"));
+            end.push(tape.scalar_string(d, b"end"));
+        }
+    }
+    let mut table = Table::new();
+    table.push("situation", Column::Str(name));
+    table.push("status", Column::Str(status));
+    table.push("start", Column::Str(start));
+    table.push("end", Column::Str(end));
+    table
+}
+
 /// One row per war (war_manager.database): attacker, target, start, war goal kind and its targets.
 fn wars_table(tape: Option<&Tape>) -> Table {
     let (mut war, mut attacker, mut target, mut start, mut goal, mut goal_text) =
@@ -1939,6 +1963,10 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
         true => explorers_table(Some(&parse("character_db")?)),
         false => explorers_table(None),
     };
+    let situations = match sections.contains_key("situation_manager") {
+        true => situations_table(Some(&parse("situation_manager")?)),
+        false => situations_table(None),
+    };
     let (war_participants, wars) = match sections.contains_key("war_manager") {
         true => {
             let t = parse("war_manager")?;
@@ -2077,6 +2105,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("war_participants", war_participants),
             ("wars", wars),
             ("peace_offers", peace_offers),
+            ("situations", situations),
             ("trades", trades),
             ("merchants", merchants),
             ("estates", estates),

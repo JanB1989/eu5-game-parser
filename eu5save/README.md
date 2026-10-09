@@ -171,6 +171,7 @@ game patch from a few saves spread over the timeline.
   the save's spelling); `takers`/`givers` space-joined country ids, `kind` the item key (cede_city, gold,
   war_reparations, become_subject, annul_treaties, ...), `text` its content (`{location=N}` for cede_city). These are
   the AI's ideal deals, not what it signs; judge peace behaviour by ownership changes between saves.
+- `situations` (situation, status, start, end): `situation_manager.<name>` (status before/active/after, dates).
 - `provinces_raw` (province_id, province_definition, capital_location_id, owner_country_id): one row per province
   and owner (`provinces.database`; a province split between owners has one entry, with its own capital, per owner).
   The constructor's `config/start_province_capitals.txt` is the capitals of a game-start save.
