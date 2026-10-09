@@ -162,6 +162,15 @@ game patch from a few saves spread over the timeline.
   market: `path_cost` = TRADE_PATH_TRAVEL_COST_MULT (10) x the sum of the four raw components; the engine's trade
   range check uses the raw components (with the trader's sea/land efficiencies), not `path_cost`. `merchants` (market_id, country_id, capacity, used, power,
   original_capacity, original_power): each country's merchant capacity in a market (`market_manager.database.*.merchant`).
+- `wars` (war_id, original_attacker, original_attacker_target, start_date, goal, goal_text): one row per war
+  (`war_manager.database`); `goal` is the war goal block present (take_province, superiority, independence, revolt,
+  dependency, destroy_army, opinion_improvement, scripted_mutual/oneway) and `goal_text` its compact text, e.g.
+  `{type=... casus_belli=... target={target_locations={...} target_province=N}}`. Participants: `war_participants`.
+- `peace_offers` (country_id, target, offer, takers, givers, taker_warleader, giver_warleader, kind, text): one row per
+  treaty item of every AI's stored preferred peace offer (`countries.database.*.ai_memory.preffered_peace_offers`,
+  the save's spelling); `takers`/`givers` space-joined country ids, `kind` the item key (cede_city, gold,
+  war_reparations, become_subject, annul_treaties, ...), `text` its content (`{location=N}` for cede_city). These are
+  the AI's ideal deals, not what it signs; judge peace behaviour by ownership changes between saves.
 - `provinces_raw` (province_id, province_definition, capital_location_id, owner_country_id): one row per province
   and owner (`provinces.database`; a province split between owners has one entry, with its own capital, per owner).
   The constructor's `config/start_province_capitals.txt` is the capitals of a game-start save.

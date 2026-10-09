@@ -1650,6 +1650,125 @@ fn war_participants_table(tape: Option<&Tape>) -> Table {
     table
 }
 
+/// Compact text of a block (scalar entries and items, nested blocks in braces), for treaty items.
+fn block_text(tape: &Tape, id: crate::tape::NodeId, depth: usize) -> String {
+    if !tape.is_block(id) {
+        return tape.scalar(id).map(|s| s.to_scalar_string()).unwrap_or_default();
+    }
+    if depth > 3 {
+        return "{..}".to_string();
+    }
+    let mut parts = Vec::new();
+    for e in tape.entries(id) {
+        parts.push(format!("{}={}", tape.text(e.key), block_text(tape, e.value, depth + 1)));
+    }
+    for item in tape.items(id) {
+        parts.push(block_text(tape, *item, depth + 1));
+    }
+    format!("{{{}}}", parts.join(" "))
+}
+
+/// One row per treaty item of every AI's preferred peace offer (countries.database.*.ai_memory.preffered_peace_offers):
+/// the AI (`country_id`), the enemy it is about (`target`), takers/givers (first id), the item key and its text.
+fn peace_offers_table(tape: Option<&Tape>) -> Table {
+    let (mut country, mut target, mut offer, mut takers, mut givers) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut kind, mut text, mut taker_lead, mut giver_lead) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
+        for entry in tape.entries(database) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let Some(country_id) = key_int(tape, entry.key) else { continue };
+            let memory = tape.first_block(Some(entry.value), b"ai_memory");
+            let Some(offers) = tape.first_block(memory, b"preffered_peace_offers") else { continue };
+            for (i, item) in tape.items(offers).iter().enumerate() {
+                if !tape.is_block(*item) {
+                    continue;
+                }
+                let d = Some(*item);
+                let tgt = tape.to_int(d, b"country");
+                let Some(po) = tape.first_block(d, b"peace_offer") else { continue };
+                let first_id = |key: &[u8]| -> Option<String> {
+                    let n = tape.first(po, key)?;
+                    Some(if tape.is_block(n) {
+                        tape.list_scalars(n).map(|s| s.to_scalar_string()).collect::<Vec<_>>().join(" ")
+                    } else {
+                        tape.scalar(n)?.to_scalar_string()
+                    })
+                };
+                let (tk, gv) = (first_id(b"takers"), first_id(b"givers"));
+                let (tl, gl) = (tape.to_bool(Some(po), b"taker_warleader"), tape.to_bool(Some(po), b"giver_warleader"));
+                for e in tape.entries(po) {
+                    let k = tape.text(e.key);
+                    if matches!(k.as_ref(), "takers" | "givers" | "taker_warleader" | "giver_warleader" | "counters") {
+                        continue;
+                    }
+                    country.push(Some(country_id));
+                    target.push(tgt);
+                    offer.push(Some(i as i64));
+                    takers.push(tk.clone());
+                    givers.push(gv.clone());
+                    taker_lead.push(tl);
+                    giver_lead.push(gl);
+                    kind.push(Some(k.to_string()));
+                    text.push(Some(block_text(tape, e.value, 0)));
+                }
+            }
+        }
+    }
+    let mut table = Table::new();
+    table.push("country_id", Column::Int(country));
+    table.push("target", Column::Int(target));
+    table.push("offer", Column::Int(offer));
+    table.push("takers", Column::Str(takers));
+    table.push("givers", Column::Str(givers));
+    table.push("taker_warleader", Column::Bool(taker_lead));
+    table.push("giver_warleader", Column::Bool(giver_lead));
+    table.push("kind", Column::Str(kind));
+    table.push("text", Column::Str(text));
+    table
+}
+
+/// One row per war (war_manager.database): attacker, target, start, war goal kind and its targets.
+fn wars_table(tape: Option<&Tape>) -> Table {
+    let (mut war, mut attacker, mut target, mut start, mut goal, mut goal_text) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    const GOALS: [&str; 9] = ["take_province", "superiority", "independence", "revolt", "dependency", "destroy_army",
+        "opinion_improvement", "scripted_mutual", "scripted_oneway"];
+    if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
+        for entry in tape.entries(database) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let Some(war_id) = key_int(tape, entry.key) else { continue };
+            let d = Some(entry.value);
+            let mut g = None;
+            let mut gt = None;
+            for name in GOALS {
+                if let Some(n) = tape.first(entry.value, name.as_bytes()) {
+                    g = Some(name.to_string());
+                    gt = Some(block_text(tape, n, 0));
+                    break;
+                }
+            }
+            war.push(Some(war_id));
+            attacker.push(tape.to_int(d, b"original_attacker"));
+            target.push(tape.to_int(d, b"original_attacker_target"));
+            start.push(tape.scalar_string(d, b"start_date"));
+            goal.push(g);
+            goal_text.push(gt);
+        }
+    }
+    let mut table = Table::new();
+    table.push("war_id", Column::Int(war));
+    table.push("original_attacker", Column::Int(attacker));
+    table.push("original_attacker_target", Column::Int(target));
+    table.push("start_date", Column::Str(start));
+    table.push("goal", Column::Str(goal));
+    table.push("goal_text", Column::Str(goal_text));
+    table
+}
+
 /// One row per estate (estate_manager.database): treasury, balance, satisfaction and the planned building/road.
 fn estates_table(tape: Option<&Tape>) -> Table {
     let (mut id, mut country, mut kind, mut gold, mut balance) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -1778,6 +1897,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
     let country_tariffs = country_tariffs_table(countries_tape.as_ref());
     let country_variables = country_variables_table(countries_tape.as_ref());
     let country_advances = country_advances_table(countries_tape.as_ref());
+    let peace_offers = peace_offers_table(countries_tape.as_ref());
     let mut timed = TimedModifierRows::default();
     if let Some(t) = countries_tape.as_ref() {
         timed_modifiers_rows(t, t.first_block(Some(t.root), b"database"), "country", &mut timed);
@@ -1819,9 +1939,12 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
         true => explorers_table(Some(&parse("character_db")?)),
         false => explorers_table(None),
     };
-    let war_participants = match sections.contains_key("war_manager") {
-        true => war_participants_table(Some(&parse("war_manager")?)),
-        false => war_participants_table(None),
+    let (war_participants, wars) = match sections.contains_key("war_manager") {
+        true => {
+            let t = parse("war_manager")?;
+            (war_participants_table(Some(&t)), wars_table(Some(&t)))
+        }
+        false => (war_participants_table(None), wars_table(None)),
     };
     let trades = {
         let trade_tape = match sections.contains_key("trade_manager") {
@@ -1952,6 +2075,8 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("country_advances", country_advances),
             ("constructions", constructions),
             ("war_participants", war_participants),
+            ("wars", wars),
+            ("peace_offers", peace_offers),
             ("trades", trades),
             ("merchants", merchants),
             ("estates", estates),
