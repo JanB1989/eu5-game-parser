@@ -1338,6 +1338,10 @@ fn country_ai_table(tape: Option<&Tape>) -> Table {
     let mut town_rights_cooldown = Vec::new();
     // ai_memory.cooldowns.industry_promotion (same clock as town_rights) and counters.IndustryPromotions.
     let (mut industry_promotion_cooldown, mut industry_promotions_count) = (Vec::new(), Vec::new());
+    // Reach and maritime capacity (1.4): effective colonial/naval range, the engine's expected navy size, sailors,
+    // great power rank, and the last entry of historical_tax_base (the AI's colonial charter gate reads tax base).
+    let (mut colonial_range, mut naval_range, mut expected_navy) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut max_sailors, mut monthly_sailors, mut gp_rank, mut tax_base) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
         for entry in tape.entries(database) {
             if !tape.is_block(entry.value) {
@@ -1396,6 +1400,16 @@ fn country_ai_table(tape: Option<&Tape>) -> Table {
             industry_promotions_count.push(tape.to_int(tape.first_block(d, b"counters"), b"IndustryPromotions"));
             trade_policy_strategy.push(tape.scalar_string(d, b"automated_trade_policy_strategy"));
             tariff_income.push(tape.to_float(d, b"last_months_tariff_income"));
+            colonial_range.push(tape.to_float(d, b"colonial_range"));
+            naval_range.push(tape.to_float(d, b"naval_range"));
+            expected_navy.push(tape.to_float(d, b"expected_navy_size"));
+            max_sailors.push(tape.to_float(d, b"max_sailors"));
+            monthly_sailors.push(tape.to_float(d, b"monthly_sailors"));
+            gp_rank.push(tape.to_int(d, b"great_power_rank"));
+            tax_base.push(
+                tape.first_block(d, b"historical_tax_base")
+                    .and_then(|list| tape.list_scalars(list).filter_map(|v| v.to_float()).last()),
+            );
         }
     }
     let mut table = Table::new();
@@ -1436,6 +1450,13 @@ fn country_ai_table(tape: Option<&Tape>) -> Table {
     table.push("town_rights_cooldown", Column::Str(town_rights_cooldown));
     table.push("industry_promotion_cooldown", Column::Str(industry_promotion_cooldown));
     table.push("industry_promotions_count", Column::Int(industry_promotions_count));
+    table.push("colonial_range", Column::Float(colonial_range));
+    table.push("naval_range", Column::Float(naval_range));
+    table.push("expected_navy_size", Column::Float(expected_navy));
+    table.push("max_sailors", Column::Float(max_sailors));
+    table.push("monthly_sailors", Column::Float(monthly_sailors));
+    table.push("great_power_rank", Column::Int(gp_rank));
+    table.push("tax_base", Column::Float(tax_base));
     for (name, values) in SOCIETAL.iter().zip(societal) {
         table.push(&format!("sv_{name}"), Column::Float(values));
     }
