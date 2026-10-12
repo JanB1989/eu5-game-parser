@@ -61,9 +61,16 @@ DATASET_ENGINE_TABLES = (
     "province_food",
 )
 MAX_SAVES_PER_CALL = 40  # keeps the Windows command line well below its 32k character limit
-# Saves the engine parses at once. Each needs ~1 GB on the side that runs the engine (Windows for
-# saves on a Windows drive); past ~8 the gain flattens (memory bandwidth). Override: EU5SAVE_JOBS.
+# Saves the engine parses at once, at most; the memory budget below may run fewer. Past ~8 the gain
+# flattens (memory bandwidth). Override: EU5SAVE_JOBS.
 DEFAULT_JOBS = int(os.environ.get("EU5SAVE_JOBS", "12"))
+# Memory the engine may use on the side that runs it (Windows for saves on a Windows drive), in GB, and
+# never more than that side has free minus MEMORY_HEADROOM_GB. A save needs ~2.9x its file size while
+# it is parsed (593 MB late-game save: 1.72 GB peak, measured 2026-10-12); 12 such saves at once failed
+# with "memory allocation failed" while EU5 held 23 GB. Override: EU5SAVE_MEMORY_GB.
+MEMORY_BUDGET_GB = float(os.environ.get("EU5SAVE_MEMORY_GB", "16"))
+MEMORY_PER_SAVE_BYTE = 3.2
+MEMORY_HEADROOM_GB = 2.0
 
 
 class EngineError(RuntimeError):
@@ -260,6 +267,106 @@ def engine_command(saves: list[Path]) -> tuple[list[str], bool]:
     return [str(LINUX_BINARY)], False
 
 
+def _free_memory_bytes(windows: bool) -> int | None:
+    """Memory the engine's side can still take: Windows free commit, or Linux MemAvailable; None if unknown."""
+    try:
+        if windows:
+            completed = subprocess.run(
+                [
+                    "powershell.exe",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    "(Get-CimInstance Win32_OperatingSystem).FreeVirtualMemory",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            return int(completed.stdout.strip()) * 1024
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) * 1024
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return None
+
+
+def budget_jobs(saves: list[Path], jobs: int, *, windows: bool) -> int:
+    """Saves to parse at once so that the largest ones fit the memory budget (at least 1)."""
+    largest = max((s.stat().st_size for s in saves if s.is_file()), default=0)
+    if largest <= 0:
+        return max(1, jobs)
+    budget = MEMORY_BUDGET_GB * 1024**3
+    free = _free_memory_bytes(windows)
+    if free is not None:
+        budget = min(budget, free - MEMORY_HEADROOM_GB * 1024**3)
+    return max(1, min(jobs, int(budget // (largest * MEMORY_PER_SAVE_BYTE))))
+
+
+def _run_call(
+    command: list[str],
+    windows: bool,
+    batch: list[Path],
+    out: Path,
+    game_data: str | Path,
+    jobs: int,
+) -> list[EngineResult]:
+    convert = _wslpath if windows else str
+    args = [
+        *command,
+        "extract",
+        "--out",
+        convert(out),
+        "--jobs",
+        str(max(1, jobs)),
+        "--game-data",
+        convert(Path(game_data)),
+        *[convert(s) for s in batch],
+    ]
+    completed = subprocess.run(args, capture_output=True, text=True)
+    by_name = {s.name: s for s in batch}
+    seen: set[str] = set()
+    results: list[EngineResult] = []
+    for line in completed.stdout.splitlines():
+        if not line.strip().startswith("{"):
+            continue
+        raw = json.loads(line)
+        reported = str(raw.get("save", ""))
+        name = reported.replace("\\", "/").rsplit("/", 1)[-1]
+        save = by_name.get(name, Path(reported))
+        seen.add(name)
+        results.append(
+            EngineResult(
+                save=save,
+                ok=bool(raw.get("ok")),
+                out=out / save.stem if raw.get("ok") else None,
+                date=raw.get("date"),
+                playthrough_id=raw.get("playthrough_id"),
+                transient=bool(raw.get("transient")),
+                error=raw.get("error"),
+                seconds=float(raw.get("seconds") or 0.0),
+                raw=raw,
+            )
+        )
+    for save in batch:
+        if save.name not in seen:
+            results.append(
+                EngineResult(
+                    save,
+                    False,
+                    None,
+                    None,
+                    None,
+                    False,
+                    f"engine exited {completed.returncode}: {completed.stderr.strip()[-500:]}",
+                    0.0,
+                    {},
+                )
+            )
+    return results
+
+
 def run_engine(
     saves: Iterable[str | Path],
     out_dir: str | Path,
@@ -275,57 +382,13 @@ def run_engine(
     for start in range(0, len(save_list), MAX_SAVES_PER_CALL):
         batch = save_list[start : start + MAX_SAVES_PER_CALL]
         command, windows = engine_command(batch)
-        convert = _wslpath if windows else str
-        args = [
-            *command,
-            "extract",
-            "--out",
-            convert(out),
-            "--jobs",
-            str(max(1, jobs)),
-            "--game-data",
-            convert(Path(game_data)),
-            *[convert(s) for s in batch],
-        ]
-        completed = subprocess.run(args, capture_output=True, text=True)
-        by_name = {s.name: s for s in batch}
-        seen: set[str] = set()
-        for line in completed.stdout.splitlines():
-            if not line.strip().startswith("{"):
-                continue
-            raw = json.loads(line)
-            reported = str(raw.get("save", ""))
-            name = reported.replace("\\", "/").rsplit("/", 1)[-1]
-            save = by_name.get(name, Path(reported))
-            seen.add(name)
-            results.append(
-                EngineResult(
-                    save=save,
-                    ok=bool(raw.get("ok")),
-                    out=out / save.stem if raw.get("ok") else None,
-                    date=raw.get("date"),
-                    playthrough_id=raw.get("playthrough_id"),
-                    transient=bool(raw.get("transient")),
-                    error=raw.get("error"),
-                    seconds=float(raw.get("seconds") or 0.0),
-                    raw=raw,
-                )
-            )
-        for save in batch:
-            if save.name not in seen:
-                results.append(
-                    EngineResult(
-                        save,
-                        False,
-                        None,
-                        None,
-                        None,
-                        False,
-                        f"engine exited {completed.returncode}: {completed.stderr.strip()[-500:]}",
-                        0.0,
-                        {},
-                    )
-                )
+        batch_results = _run_call(command, windows, batch, out, game_data, budget_jobs(batch, jobs, windows=windows))
+        # An allocation failure aborts the whole engine process; its unfinished saves run again one at a time.
+        retry = [r.save for r in batch_results if not r.ok and "memory allocation" in (r.error or "")]
+        if retry:
+            again = {r.save.name: r for r in _run_call(command, windows, retry, out, game_data, 1)}
+            batch_results = [again.get(r.save.name, r) for r in batch_results]
+        results.extend(batch_results)
     order = {save.name: index for index, save in enumerate(save_list)}
     results.sort(key=lambda result: order.get(result.save.name, len(order)))
     return results
