@@ -225,6 +225,7 @@ def _reference_countries_table(
             "subject_type": data.get("subject_type") or "",
             "is_subject": bool(data.get("is_subject")),
             "is_colony": bool(data.get("is_colony")),
+            "map_color": data.get("map_color") or None,
         }
         for country_id, data in sorted(countries.items())
     ]

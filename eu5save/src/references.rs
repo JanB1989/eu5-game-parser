@@ -24,6 +24,8 @@ pub struct Patterns {
     scalars: HashMap<&'static str, Regex>,
     blocks: HashMap<&'static str, Regex>,
     item_split: Regex,
+    /// The country's map color, a top-level `color=rgb { r g b }` line of its block.
+    map_color: Regex,
 }
 
 const SCALAR_KEYS: &[&str] = &[
@@ -66,6 +68,8 @@ impl Patterns {
             scalars,
             blocks,
             item_split: re(r"\s+"),
+            map_color: Regex::new(r"(?m)^\tcolor[ \t]*=[ \t]*rgb[ \t]*\{[ \t]*(\d+)[ \t]+(\d+)[ \t]+(\d+)[ \t]*\}")
+                .expect("valid map color pattern"),
         }
     }
 
@@ -261,6 +265,8 @@ pub struct Country {
     pub owned_locations_count: i64,
     pub controlled_locations_count: i64,
     pub core_locations_count: i64,
+    /// Map color as `#rrggbb` (the color the game draws the country in, formables and renames included).
+    pub map_color: Option<String>,
 }
 
 /// `_countries_from_raw`, rows in database order with the dict's "last duplicate wins" semantics.
@@ -306,6 +312,10 @@ pub fn countries(p: &Patterns, section: Option<&[u8]>) -> Vec<Country> {
                 owned_locations_count: p.item_count(p.first_block(block, "owned_locations")),
                 controlled_locations_count: p.item_count(p.first_block(block, "controlled_locations")),
                 core_locations_count: p.item_count(p.first_block(block, "core_locations")),
+                map_color: p.map_color.captures(block).and_then(|caps| {
+                    let channel = |i: usize| std::str::from_utf8(caps.get(i)?.as_bytes()).ok()?.parse::<u8>().ok();
+                    Some(format!("#{:02x}{:02x}{:02x}", channel(1)?, channel(2)?, channel(3)?))
+                }),
             }
         })
         .collect();

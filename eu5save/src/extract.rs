@@ -2127,6 +2127,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
         countries_table.push("owned_locations_count", ints(|r| Some(r.owned_locations_count)));
         countries_table.push("controlled_locations_count", ints(|r| Some(r.controlled_locations_count)));
         countries_table.push("core_locations_count", ints(|r| Some(r.core_locations_count)));
+        countries_table.push("map_color", strs(|r| r.map_color.clone()));
     }
     let mut subjects_table = Table::new();
     subjects_table.push("subject_id", Column::Int(subjects.iter().map(|s| Some(s.0)).collect()));
