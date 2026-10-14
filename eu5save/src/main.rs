@@ -90,22 +90,35 @@ fn schema_command(saves: Vec<PathBuf>) -> Result<()> {
     Ok(())
 }
 
-fn file_state(path: &Path) -> Result<(u64, f64)> {
-    let meta = std::fs::metadata(path)?;
-    let mtime = meta.modified()?.duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+/// Bytes the content hash of a save covers (eu5gameparser `PARTIAL_HASH_BYTES`); written to `head.bin` so the
+/// caller hashes exactly the file that was read.
+const HEAD_BYTES: usize = 64 * 1024;
+
+/// (size, mtime in ns) of an open file: the file read, even after the game renamed it.
+fn handle_state(file: &std::fs::File) -> Result<(u64, u64)> {
+    let meta = file.metadata()?;
+    let mtime = meta.modified()?.duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
     Ok((meta.len(), mtime))
 }
 
 fn process(save: &Path, out_root: &Path, patterns: &Patterns, game: Option<&GameData>) -> serde_json::Value {
     let started = Instant::now();
     let result = (|| -> Result<serde_json::Value> {
-        let before = file_state(save)?;
-        let bytes = std::fs::read(save).with_context(|| format!("reading {}", save.display()))?;
-        let after = file_state(save)?;
+        // One handle for the whole read: a running game renames its autosaves (_1 -> _2 ...) every few minutes,
+        // which leaves an open file untouched; only a file rewritten in place changes under the handle.
+        use std::io::Read;
+        let mut file = std::fs::File::open(save).with_context(|| format!("opening {}", save.display()))?;
+        let before = handle_state(&file)?;
+        let mut bytes = Vec::with_capacity(before.0 as usize);
+        file.read_to_end(&mut bytes).with_context(|| format!("reading {}", save.display()))?;
+        let after = handle_state(&file)?;
+        drop(file);
         let read_s = started.elapsed().as_secs_f64();
         if before != after || bytes.len() as u64 != after.0 {
             return Ok(json!({"save": save, "ok": false, "transient": true, "error": "save changed while reading"}));
         }
+        let head = bytes[..bytes.len().min(HEAD_BYTES)].to_vec();
+        let mtime_s = after.1 as f64 / 1e9;
         let extracted = extract(body(&bytes)?, patterns)?;
         drop(bytes);
         let (date, playthrough_id) = (extracted.date.clone(), extracted.playthrough_id.clone());
@@ -123,6 +136,7 @@ fn process(save: &Path, out_root: &Path, patterns: &Patterns, game: Option<&Game
         let stem = save.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let dir = out_root.join(&stem);
         std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join("head.bin"), &head)?;
         let write_clock = Instant::now();
         use rayon::prelude::*;
         let written: Vec<Result<(&str, usize)>> = tables
@@ -130,7 +144,7 @@ fn process(save: &Path, out_root: &Path, patterns: &Patterns, game: Option<&Game
             .map(|(name, mut table)| {
                 if name == "metadata" {
                     table.columns.insert(0, ("path".into(), Column::Str(vec![Some(save.to_string_lossy().into_owned())])));
-                    table.columns.insert(1, ("mtime".into(), Column::Float(vec![Some(after.1)])));
+                    table.columns.insert(1, ("mtime".into(), Column::Float(vec![Some(mtime_s)])));
                     table.columns.insert(2, ("size".into(), Column::Int(vec![Some(after.0 as i64)])));
                 }
                 Ok((name, table.write_parquet(&dir.join(format!("{name}.parquet")))?))
@@ -147,7 +161,8 @@ fn process(save: &Path, out_root: &Path, patterns: &Patterns, game: Option<&Game
             "ok": true,
             "out": dir,
             "bytes": after.0,
-            "mtime": after.1,
+            "mtime": mtime_s,
+            "mtime_ns": after.1,
             "date": date,
             "playthrough_id": playthrough_id,
             "seconds": started.elapsed().as_secs_f64(),

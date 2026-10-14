@@ -180,17 +180,22 @@ def _numbered_saves(tmp_path: Path, count: int) -> list[Path]:
     return saves
 
 
-def test_ingest_treats_save_changed_during_parse_as_transient(tmp_path: Path, monkeypatch) -> None:
+def test_ingest_keeps_what_it_read_when_the_save_is_replaced_and_reads_the_new_one_at_the_end(
+    tmp_path: Path, monkeypatch
+) -> None:
     from eu5gameparser.savegame.engine import EngineContext
 
     [save] = _numbered_saves(tmp_path, 1)
     original = EngineContext.extract
+    calls = []
 
     def changing_extract(self, saves, out_dir, *, jobs=4):
         results = original(self, saves, out_dir, jobs=jobs)
-        save.write_text(SAVE_FIXTURE.read_text(encoding="utf-8") + "\n# changed while parsing\n", encoding="utf-8")
-        later = time.time() + 5
-        os.utime(save, (later, later))
+        calls.append(len(list(saves)))
+        if len(calls) == 1:  # the game writes a new save over the path just read
+            save.write_text(SAVE_FIXTURE.read_text(encoding="utf-8") + "\n# changed while parsing\n", encoding="utf-8")
+            later = time.time() + 5
+            os.utime(save, (later, later))
         return results
 
     monkeypatch.setattr(EngineContext, "extract", changing_extract)
@@ -202,9 +207,45 @@ def test_ingest_treats_save_changed_during_parse_as_transient(tmp_path: Path, mo
         min_file_age_seconds=0,
     )
 
-    assert not result.processed
-    assert not result.failures
-    assert result.transient[0]["type"] == "SaveChangedError"
+    assert calls == [1, 1]  # the first read stands; the final check reads the new content once
+    assert len(result.processed) == 2 and not result.failures and not result.transient
+    assert result.dataset.read_manifest()["partial_hash"].n_unique() == 2
+
+
+def test_ingest_of_a_running_game_survives_autosave_rotation(tmp_path: Path, monkeypatch) -> None:
+    """EU5 renames its autosaves (_0 -> _1 -> _2) and writes a new _0 while the ingest runs: every save is stored once,
+    known by its content, and the new one is read by the final check."""
+    from eu5gameparser.savegame.engine import EngineContext
+
+    saves = _numbered_saves(tmp_path, 2)
+    original = EngineContext.extract
+    calls = []
+
+    def rotating_extract(self, batch, out_dir, *, jobs=4):
+        results = original(self, batch, out_dir, jobs=jobs)
+        calls.append(len(list(batch)))
+        if len(calls) == 1:
+            third = tmp_path / "autosave_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee_2.eu5"
+            saves[1].rename(third)
+            saves[0].rename(saves[1])
+            saves[0].write_text(SAVE_FIXTURE.read_text(encoding="utf-8") + "\n# newest autosave\n", encoding="utf-8")
+            later = time.time() + 5
+            os.utime(saves[0], (later, later))
+        return results
+
+    monkeypatch.setattr(EngineContext, "extract", rotating_extract)
+    result = ingest_savegame_dataset(
+        tmp_path / "dataset",
+        save_dir=tmp_path,
+        profile="vanilla",
+        load_order_path=_load_order_file(tmp_path),
+        min_file_age_seconds=0,
+    )
+
+    assert calls == [2, 1]  # the two moved saves are known by content; only the new one is read again
+    manifest = result.dataset.read_manifest()
+    assert manifest.height == 3 and manifest["partial_hash"].n_unique() == 3
+    assert not result.transient and not result.failures
 
 
 def test_ingest_extracts_in_batches_and_stores_every_save(tmp_path: Path, monkeypatch) -> None:

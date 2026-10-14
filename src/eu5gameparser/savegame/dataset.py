@@ -383,21 +383,22 @@ def ingest_savegame_dataset(
     context = EngineContext.load(
         profile=profile, load_order_path=load_order_path, work_dir=engine_root
     )
-    states: dict[Path, tuple[SaveFileState, str]] = {}
-    for path, state in zip(work, _parallel(_state_and_hash, work), strict=True):
-        if isinstance(state, OSError):
-            transient.append(
-                {"path": str(path), "error": str(state), "type": type(state).__name__}
-            )
-        else:
-            states[path] = state
-    work = [path for path in work if path in states]
-    batches = list(_batches(work, max(1, batch_size or 2 * workers)))
 
-    def extract(index: int) -> Any:
-        return context.extract(batches[index], engine_root / f"batch_{index}", jobs=max(1, workers))
+    def run_pass(work: list[Path]) -> None:
+        states: dict[Path, tuple[SaveFileState, str]] = {}
+        for path, state in zip(work, _parallel(_state_and_hash, work), strict=True):
+            if isinstance(state, OSError):
+                transient.append(
+                    {"path": str(path), "error": str(state), "type": type(state).__name__}
+                )
+            else:
+                states[path] = state
+        work = [path for path in work if path in states]
+        batches = list(_batches(work, max(1, batch_size or 2 * workers)))
 
-    try:
+        def extract(index: int) -> Any:
+            return context.extract(batches[index], engine_root / f"batch_{index}", jobs=max(1, workers))
+
         with ThreadPoolExecutor(max_workers=1) as pool:
             pending = pool.submit(extract, 0) if batches else None
             for index, batch in enumerate(batches):
@@ -418,12 +419,13 @@ def ingest_savegame_dataset(
                         )
                         continue
                     try:
-                        before_state, quick_hash = states[save]
+                        identity = _engine_identity(result)
+                        before_state, quick_hash = identity or states[save]
                         tables = context.assemble(result)
                         _validate_progression_location_hierarchy(
                             tables.locations, profile=profile, load_order_path=load_order_path
                         )
-                        after_state = file_state(save)
+                        after_state = file_state(save) if identity is None else before_state
                         if (after_state.size, after_state.mtime_ns) != (
                             before_state.size,
                             before_state.mtime_ns,
@@ -467,6 +469,18 @@ def ingest_savegame_dataset(
                     f"total_processed={len(processed)} skipped={len(skipped)}",
                     flush=True,
                 )
+
+    try:
+        run_pass(work)
+        # One check at the end: a running game writes new autosaves and renames the others while they are read, and
+        # a save the engine caught mid-write was skipped. Saves are known by content, so a rescan finds just those.
+        again, _ = scan_for_work(
+            output, save_dir=save_dir, save_paths=save_paths, min_file_age_seconds=min_file_age_seconds
+        )
+        if again:
+            print(f"final check: {len(again)} save(s) new or busy during the ingest, reading them once more", flush=True)
+            transient.clear()
+            run_pass(again)
     finally:
         dataset.add_rejected(rejected)
         shutil.rmtree(engine_root, ignore_errors=True)
@@ -937,6 +951,20 @@ def file_state(path: str | Path) -> SaveFileState:
         mtime_ns=stat.st_mtime_ns,
         size=stat.st_size,
     )
+
+
+def _engine_identity(result: Any) -> tuple[SaveFileState, str] | None:
+    """State and content hash of the file the engine actually read (it may have been renamed since: a running game
+    shifts its autosaves _1 -> _2 ... every few minutes); None for an engine without that report."""
+    raw = getattr(result, "raw", None) or {}
+    head = result.out / "head.bin" if result.out is not None else None
+    if "mtime_ns" not in raw or head is None or not head.is_file():
+        return None
+    size = int(raw["bytes"])
+    state = SaveFileState(path=Path(result.save), mtime=float(raw["mtime"]), mtime_ns=int(raw["mtime_ns"]), size=size)
+    digest = hashlib.sha256(head.read_bytes()[:PARTIAL_HASH_BYTES])
+    digest.update(size.to_bytes(8, "little", signed=False))
+    return state, digest.hexdigest()
 
 
 def partial_content_hash(path: str | Path, *, state: SaveFileState | None = None) -> str:
