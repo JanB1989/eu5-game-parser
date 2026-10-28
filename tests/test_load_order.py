@@ -322,3 +322,41 @@ def test_injects_into_created_or_untouched_blocks_still_apply(tmp_path: Path) ->
     assert data.modifier_baseline("missing", None, "irrigant_cap_modifier") == 3.0
     assert data.modifier_baseline("missing", None, "free_building_levels") == 0.0
     assert not [w for w in data.warnings if "is ignored" in w]
+
+
+def test_dlc_folders_join_the_vanilla_layer_in_file_name_order(tmp_path: Path) -> None:
+    """The game mounts game/dlc/<folder>/ like game/: DLC files sort in among vanilla's by name, a DLC file with
+    vanilla's relative path replaces it, and a mod still loads after all of them."""
+    from eu5gameparser.load_order import DataProfile, GameLayer, dlc_roots, load_merged_directory
+
+    profile = _static_modifier_profile(
+        tmp_path,
+        {
+            "00_base.txt": "plain = { free_building_levels = 1 }\n",
+            "50_replaced.txt": "old = { free_building_levels = 1 }\n",
+        },
+        {"zz_mod.txt": "TRY_INJECT:from_dlc = { irrigant_cap_modifier = 4 }\n"},
+    )
+    vanilla_root = tmp_path / "vanilla"
+    for dlc, files in {
+        "D002_second": {"50_replaced.txt": "new = { free_building_levels = 2 }\n"},
+        "D001_first": {
+            "10_dlc.txt": "from_dlc = { free_building_levels = 3 }\nINJECT:plain = { irrigant_cap_modifier = 1 }\n",
+        },
+    }.items():
+        folder = vanilla_root / "game/dlc" / dlc / "main_menu/common/static_modifiers"
+        folder.mkdir(parents=True)
+        for name, text in files.items():
+            (folder / name).write_text(text, encoding="utf-8")
+
+    assert [path.name for path in dlc_roots(vanilla_root)] == ["D001_first", "D002_second"]
+    data = _static_modifiers(profile)
+    assert data.modifier_baseline("plain", None, "irrigant_cap_modifier") == 1.0
+    assert data.modifier_baseline("from_dlc", None, "free_building_levels") == 3.0
+    assert data.modifier_baseline("from_dlc", None, "irrigant_cap_modifier") == 4.0
+    keys = {e.key for e in load_merged_directory(profile, "static_modifiers", scope="main_menu").entries}
+    assert "new" in keys and "old" not in keys
+    assert not data.warnings
+    # a mod layer never reads game/dlc
+    mod_only = DataProfile(name="mod", layers=(GameLayer(id="m", name="M", root=vanilla_root, kind="mod"),))
+    assert load_merged_directory(mod_only, "static_modifiers", scope="main_menu").entries == []

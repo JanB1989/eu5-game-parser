@@ -30,6 +30,20 @@ COMMON_RELATIVES = {
     ),
 }
 REPEATABLE_INJECT_KEYS = {"unique_production_methods", "obsolete"}
+DLC_RELATIVE = Path("game") / "dlc"
+
+
+def dlc_roots(vanilla_root: Path) -> tuple[Path, ...]:
+    """The install's DLC folders (``game/dlc/<folder>``) in load order (sorted by name).
+
+    The game mounts each DLC folder like an extra game folder after ``game/`` and before any mod: its
+    ``in_game``/``main_menu``/``loading_screen`` files join vanilla's, and a DLC file with the same relative path
+    replaces vanilla's file. DLC content gates itself (``has_dlc``), so every folder on disk is read.
+    """
+    folder = Path(vanilla_root) / DLC_RELATIVE
+    if not folder.is_dir():
+        return ()
+    return tuple(sorted((path for path in folder.iterdir() if path.is_dir()), key=lambda path: path.name))
 
 
 @dataclass(frozen=True)
@@ -69,6 +83,14 @@ class GameLayer:
         vanilla_relative, mod_relative = COMMON_RELATIVES[scope]
         relative = vanilla_relative if self.kind == "vanilla" else mod_relative
         return self.root / relative
+
+    def common_dirs_for(self, scope: str = "in_game") -> tuple[Path, ...]:
+        """Every folder this layer loads for ``scope``: vanilla's ``game/`` folder, then each DLC folder's."""
+        base = self.common_dir_for(scope)
+        if self.kind != "vanilla":
+            return (base,)
+        mod_relative = COMMON_RELATIVES[scope][1]
+        return (base, *(dlc / mod_relative for dlc in dlc_roots(self.root)))
 
 
 @dataclass(frozen=True)
@@ -264,10 +286,8 @@ def load_merged_directory(
     warnings: list[str] = []
 
     for layer in profile.layers:
-        root = layer.common_dir_for(scope) / relative
-        files = _effective_files_for_layer(root)
-        for file in files:
-            relative_file = file.relative_to(root)
+        roots = [common / relative for common in layer.common_dirs_for(scope)]
+        for relative_file, file in _effective_files_for_layer(roots):
             for key in file_objects.get(relative_file, set()):
                 effective.pop(key, None)
                 replaced.pop(key, None)
@@ -328,12 +348,15 @@ def load_merged_directory(
     return MergedDirectory(entries=list(effective.values()), warnings=warnings)
 
 
-def _effective_files_for_layer(root: Path) -> list[Path]:
+def _effective_files_for_layer(roots: Path | list[Path] | tuple[Path, ...]) -> list[tuple[Path, Path]]:
+    """(relative path, file) of a layer's folders in load order: one sorted list over all its roots, a later root's
+    file replacing an earlier one with the same relative path (vanilla and its DLC folders load like that)."""
     by_relative_path: dict[Path, Path] = {}
-    for path in iter_text_files(root):
-        by_relative_path[path.relative_to(root)] = path
+    for root in [roots] if isinstance(roots, Path) else roots:
+        for path in iter_text_files(root):
+            by_relative_path[path.relative_to(root)] = path
     return [
-        by_relative_path[key]
+        (key, by_relative_path[key])
         for key in sorted(by_relative_path, key=lambda item: item.as_posix())
     ]
 

@@ -108,9 +108,10 @@ def _effective_define_files(profile: DataProfile) -> list[tuple[GameLayer, Path]
     """Define files in load order; a later layer's file with the same relative path replaces the earlier file."""
     by_relative: dict[str, tuple[int, GameLayer, Path]] = {}
     for index, layer in enumerate(profile.layers):
-        root = layer.common_dir_for(DEFINES_SCOPE) / DEFINES_RELATIVE
-        for path in iter_text_files(root):
-            by_relative[path.relative_to(root).as_posix()] = (index, layer, path)
+        for common in layer.common_dirs_for(DEFINES_SCOPE):   # vanilla: game/, then each DLC folder
+            root = common / DEFINES_RELATIVE
+            for path in iter_text_files(root):
+                by_relative[path.relative_to(root).as_posix()] = (index, layer, path)
     ordered = sorted(by_relative.items(), key=lambda item: (item[1][0], item[0]))
     return [(layer, path) for _, (_, layer, path) in ordered]
 
