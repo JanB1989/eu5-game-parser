@@ -521,9 +521,16 @@ def backfill_engine_tables(
         if any(not (target_dir(table) / f"{row['snapshot_id']}.parquet").is_file() for table in wanted)
     ]
     todo: dict[Path, dict[str, Any]] = {}
+    # an autosave moves to the next number as the game writes new ones: its size finds it among the run's saves
+    rotated: dict[tuple[Path, str], dict[int, Path]] = {}
     for row in missing:
         path = Path(str(row["path"]))
-        if path.is_file() and path.stat().st_size == row["size"]:
+        stem = re.sub(r"_\d+$", "", path.stem)
+        sizes = rotated.get((path.parent, stem))
+        if sizes is None:
+            sizes = rotated[(path.parent, stem)] = {f.stat().st_size: f for f in path.parent.glob(f"{stem}*{path.suffix}")}
+        path = sizes.get(row["size"])
+        if path is not None:
             todo[path.resolve()] = row
     if len(todo) < len(missing):
         log(f"engine tables: {len(missing) - len(todo)} snapshots of {playthrough_id} have no save on disk any more")

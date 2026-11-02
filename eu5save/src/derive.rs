@@ -38,6 +38,7 @@ pub fn finish(mut extracted: Extracted, game: &GameData) -> Vec<(&'static str, T
     let province_food = take("province_food");
     let building_candidates = take("building_candidates");
     let country_ai = take("country_ai");
+    let country_budget = take("country_budget");
     let country_tariffs = take("country_tariffs");
     let country_variables = take("country_variables");
     let country_advances = take("country_advances");
@@ -107,6 +108,7 @@ pub fn finish(mut extracted: Extracted, game: &GameData) -> Vec<(&'static str, T
         ("province_food", province_food),
         ("building_candidates", building_candidates),
         ("country_ai", country_ai),
+        ("country_budget", country_budget),
         ("country_tariffs", country_tariffs),
         ("country_variables", country_variables),
         ("country_advances", country_advances),

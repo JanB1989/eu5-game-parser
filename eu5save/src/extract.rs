@@ -1854,12 +1854,60 @@ fn wars_table(tape: Option<&Tape>) -> Table {
 }
 
 /// One row per estate (estate_manager.database): treasury, balance, satisfaction and the planned building/road.
+// The country's budget as the game booked it: last month's spending per budget line (last_month_maintenance, the
+// sliders' real cost), mercenaries, the coin law and debts.
+fn country_budget_table(tape: Option<&Tape>) -> Table {
+    const SPENT: [&str; 10] = ["Court", "Army", "Navy", "Fort", "Cultural", "Colonial", "Diplomatic", "Exploration", "Food", "Upkeep"];
+    const LAST_MONTH: [&str; 3] = ["last_months_mercenary_maintenance", "last_months_remaining_mercenary_cost", "last_months_burgher_tariff_revenue"];
+    const ECONOMY: [&str; 4] = ["coin_minting", "bond_debt", "estate_debt", "foreign_debt"];
+    let mut id = Vec::new();
+    let mut spent: Vec<Vec<Option<f64>>> = vec![Vec::new(); SPENT.len()];
+    let mut last_month: Vec<Vec<Option<f64>>> = vec![Vec::new(); LAST_MONTH.len()];
+    let mut economy_values: Vec<Vec<Option<f64>>> = vec![Vec::new(); ECONOMY.len()];
+    if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
+        for entry in tape.entries(database) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let Some(country_id) = key_int(tape, entry.key) else { continue };
+            let d = Some(entry.value);
+            let economy = tape.first_block(d, b"economy");
+            let booked = tape.first_block(d, b"last_month_maintenance");
+            id.push(Some(country_id));
+            for (k, name) in SPENT.iter().enumerate() {
+                spent[k].push(tape.to_float(booked, format!("{name}Maintenance").as_bytes()));
+            }
+            for (k, name) in LAST_MONTH.iter().enumerate() {
+                last_month[k].push(tape.to_float(d, name.as_bytes()));
+            }
+            for (k, name) in ECONOMY.iter().enumerate() {
+                economy_values[k].push(tape.to_float(economy, name.as_bytes()));
+            }
+        }
+    }
+    let mut table = Table::new();
+    table.push("country_id", Column::Int(id));
+    for (name, values) in SPENT.iter().zip(spent) {
+        table.push(&format!("spent_{}", name.to_lowercase()), Column::Float(values));
+    }
+    for (name, values) in LAST_MONTH.iter().zip(last_month) {
+        table.push(name, Column::Float(values));
+    }
+    for (name, values) in ECONOMY.iter().zip(economy_values) {
+        table.push(name, Column::Float(values));
+    }
+    table
+}
+
 fn estates_table(tape: Option<&Tape>) -> Table {
     let (mut id, mut country, mut kind, mut gold, mut balance) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (mut satisfaction, mut building, mut location, mut road) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (mut building_expense, mut invest_expense, mut taxable_income) = (Vec::new(), Vec::new(), Vec::new());
     // The rest of last month's ledger (last_month.<field>): income by source, taxes paid, pop upkeep.
-    const LEDGER: [&str; 6] = ["uncontrolled_income", "city_income", "trade_income", "interest_income", "paid_taxes", "pop_expense"];
+    const LEDGER: [&str; 13] = [
+        "uncontrolled_income", "city_income", "trade_income", "interest_income", "paid_taxes", "pop_expense", "infra_expense",
+        "io_expense", "rebel_expense", "food_expense", "private_army_expense", "tariff_income", "other",
+    ];
     let mut ledger: Vec<Vec<Option<f64>>> = vec![Vec::new(); LEDGER.len()];
     if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
         for entry in tape.entries(database) {
@@ -1978,6 +2026,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
     };
     let building_candidates = building_candidates_table(countries_tape.as_ref());
     let country_ai = country_ai_table(countries_tape.as_ref());
+    let country_budget = country_budget_table(countries_tape.as_ref());
     let country_tariffs = country_tariffs_table(countries_tape.as_ref());
     let country_variables = country_variables_table(countries_tape.as_ref());
     let country_advances = country_advances_table(countries_tape.as_ref());
@@ -2163,6 +2212,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("province_food", province_food_table),
             ("building_candidates", building_candidates),
             ("country_ai", country_ai),
+            ("country_budget", country_budget),
             ("country_tariffs", country_tariffs),
             ("country_variables", country_variables),
             ("country_advances", country_advances),

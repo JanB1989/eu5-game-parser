@@ -59,7 +59,12 @@ DATASET_ENGINE_TABLES = (
     "town_rights",
     "industry_promotions",
     "province_food",
+    "country_budget",
+    "estate_ledger",
+    "location_estate_tax",
 )
+# A dataset table whose engine file has another name: `estates` stays the empty extended table of older snapshots.
+DATASET_TABLE_FILES = {"estate_ledger": "estates"}
 MAX_SAVES_PER_CALL = 40  # keeps the Windows command line well below its 32k character limit
 # Saves the engine parses at once, at most; the memory budget below may run fewer. Past ~8 the gain
 # flattens (memory bandwidth). Override: EU5SAVE_JOBS.
@@ -507,7 +512,7 @@ def engine_extra_tables(out_dir: str | Path) -> dict[str, pl.DataFrame]:
     """The DATASET_ENGINE_TABLES one save's engine output has (older engine builds lack some)."""
     base = Path(out_dir)
     return {
-        name: pl.read_parquet(base / f"{name}.parquet")
+        name: pl.read_parquet(base / f"{DATASET_TABLE_FILES.get(name, name)}.parquet")
         for name in DATASET_ENGINE_TABLES
-        if (base / f"{name}.parquet").is_file()
+        if (base / f"{DATASET_TABLE_FILES.get(name, name)}.parquet").is_file()
     }
