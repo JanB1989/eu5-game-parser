@@ -50,7 +50,8 @@ ENGINE_TABLES = (
 # Engine-only tables the dataset stores per snapshot as they are: trade routes (from/to market, good, amount),
 # merchant capacity per market and country, the country economy (income, expense, sliders, war exhaustion) and the
 # institution spread per location, the town rights (one row per granted right), the industry promotions and the province
-# food pools (stock, capacity, monthly change, structural change, base consumption, growth terms).
+# food pools (stock, capacity, monthly change, structural change, base consumption, growth terms) and the advances
+# every country has researched (country_advances: one row per country and advance).
 DATASET_ENGINE_TABLES = (
     "trades",
     "merchants",
@@ -62,6 +63,7 @@ DATASET_ENGINE_TABLES = (
     "country_budget",
     "estate_ledger",
     "location_estate_tax",
+    "country_advances",
 )
 # A dataset table whose engine file has another name: `estates` stays the empty extended table of older snapshots.
 DATASET_TABLE_FILES = {"estate_ledger": "estates"}
