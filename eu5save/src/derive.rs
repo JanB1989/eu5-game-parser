@@ -27,6 +27,7 @@ pub fn finish(mut extracted: Extracted, game: &GameData) -> Vec<(&'static str, T
     let location_estate_tax = take("location_estate_tax");
     let location_institutions = take("location_institutions");
     let location_war = take("location_war");
+    let location_state = take("location_state");
     let location_pop_changes = take("location_pop_changes");
     let timed_modifiers = take("timed_modifiers");
     let disasters = take("disasters");
@@ -42,12 +43,18 @@ pub fn finish(mut extracted: Extracted, game: &GameData) -> Vec<(&'static str, T
     let country_tariffs = take("country_tariffs");
     let country_variables = take("country_variables");
     let country_advances = take("country_advances");
+    let country_area_preferences = take("country_area_preferences");
+    let game_rules = take("game_rules");
     let constructions = take("constructions");
     let war_participants = take("war_participants");
     let wars = take("wars");
+    let rebels = take("rebels");
+    let rebel_pops = take("rebel_pops");
     let peace_offers = take("peace_offers");
     let situations = take("situations");
     let io_special_status = take("io_special_status");
+    let diplomacy = take("diplomacy");
+    let country_relations = take("country_relations");
     let trades = take("trades");
     let merchants = take("merchants");
     let estates = take("estates");
@@ -97,6 +104,7 @@ pub fn finish(mut extracted: Extracted, game: &GameData) -> Vec<(&'static str, T
         ("colonies", colonies),
         ("explorers", explorers),
         ("location_war", location_war),
+        ("location_state", location_state),
         ("location_pop_changes", location_pop_changes),
         ("timed_modifiers", timed_modifiers),
         ("disasters", disasters),
@@ -112,12 +120,18 @@ pub fn finish(mut extracted: Extracted, game: &GameData) -> Vec<(&'static str, T
         ("country_tariffs", country_tariffs),
         ("country_variables", country_variables),
         ("country_advances", country_advances),
+        ("country_area_preferences", country_area_preferences),
+        ("game_rules", game_rules),
         ("constructions", constructions),
         ("war_participants", war_participants),
         ("wars", wars),
+        ("rebels", rebels),
+        ("rebel_pops", rebel_pops),
         ("peace_offers", peace_offers),
         ("situations", situations),
         ("io_special_status", io_special_status),
+        ("diplomacy", diplomacy),
+        ("country_relations", country_relations),
         ("trades", trades),
         ("merchants", merchants),
         ("estates", estates),

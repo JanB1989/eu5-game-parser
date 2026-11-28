@@ -301,6 +301,10 @@ def test_write_savegame_parquet_writes_all_tables(tmp_path: Path) -> None:
         "town_rights",
         "industry_promotions",
         "province_food",
+        "country_budget",
+        "estate_ledger",
+        "location_estate_tax",
+        "country_advances",
     }
     assert {path.stem for path in output.glob("*.parquet")} == expected
     core_expected = expected - {
@@ -311,6 +315,10 @@ def test_write_savegame_parquet_writes_all_tables(tmp_path: Path) -> None:
         "town_rights",
         "industry_promotions",
         "province_food",
+        "country_budget",
+        "estate_ledger",
+        "location_estate_tax",
+        "country_advances",
         "countries",
         "population",
         "provinces",

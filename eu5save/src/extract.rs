@@ -19,7 +19,7 @@ pub const REFERENCE_SECTIONS: [&str; 4] = ["population", "countries", "provinces
 /// Small optional sections (languages and cultures; older saves may lack them).
 pub const LANGUAGE_SECTIONS: [&str; 4] = ["language_manager", "culture_manager", "road_network", "religion_manager"];
 /// Optional sections read for the AI building study (constructions in progress).
-pub const AI_SECTIONS: [&str; 14] = [
+pub const AI_SECTIONS: [&str; 15] = [
     "construction_manager",
     "war_manager",
     "estate_manager",
@@ -34,6 +34,7 @@ pub const AI_SECTIONS: [&str; 14] = [
     "character_db",
     "situation_manager",
     "international_organization_manager",
+    "rebel_manager",
 ];
 pub const POP_TYPES: [&str; 8] = ["nobles", "clergy", "burghers", "laborers", "soldiers", "peasants", "slaves", "tribesmen"];
 
@@ -334,6 +335,71 @@ fn location_war_table(tape: &Tape) -> Table {
     table.push("last_controller_change", Column::Str(changed));
     table.push("previous_controller", Column::Int(previous));
     table.push("looted", Column::Str(looted));
+    table
+}
+
+/// Per-location state of the owner's hold on it: proximity (0..100) and how far it propagates, road to the capital,
+/// prosperity, cultural/religious unity, the location's culture/religion, the owner's integration status (core,
+/// integrated, conquered, ...), every core holder (space-joined country ids), last owner change and previous owner.
+fn location_state_table(tape: &Tape) -> Table {
+    let mut loc = Vec::new();
+    let (mut proximity, mut propagation, mut prosperity) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut cultural_unity, mut religious_unity) = (Vec::new(), Vec::new());
+    let (mut road, mut cap_control) = (Vec::new(), Vec::new());
+    let (mut culture, mut religion, mut integration, mut cores) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut owner_change, mut previous_owner) = (Vec::new(), Vec::new());
+    if let Some(locations) = tape.first_block(Some(tape.root), b"locations") {
+        for entry in tape.entries(locations) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let Some(location_id) = key_int(tape, entry.key) else { continue };
+            let d = Some(entry.value);
+            let owner = tape.to_int(d, b"owner");
+            loc.push(Some(location_id));
+            proximity.push(tape.to_float(d, b"proximity"));
+            propagation.push(tape.to_float(d, b"local_proximity_propagation"));
+            prosperity.push(tape.to_float(d, b"prosperity"));
+            cultural_unity.push(tape.to_float(d, b"cultural_unity"));
+            religious_unity.push(tape.to_float(d, b"religious_unity"));
+            road.push(Some(tape.to_bool(d, b"road_to_capital").unwrap_or(false)));
+            cap_control.push(Some(tape.to_bool(d, b"cap_control").unwrap_or(false)));
+            culture.push(tape.to_int(d, b"culture"));
+            religion.push(tape.to_int(d, b"religion"));
+            let mut status = None;
+            if let Some(block) = tape.first_block(d, b"integration_data") {
+                for item in tape.items(block) {
+                    if tape.to_int(Some(*item), b"integration_owner") == owner && owner.is_some() {
+                        status = tape.scalar_string(Some(*item), b"integration");
+                    }
+                }
+            }
+            integration.push(status);
+            let holders: Vec<String> = tape
+                .first(entry.value, b"cores")
+                .filter(|id| tape.is_block(*id))
+                .map(|id| tape.list_scalars(id).map(|v| v.to_scalar_string()).collect())
+                .unwrap_or_default();
+            cores.push(if holders.is_empty() { None } else { Some(holders.join(" ")) });
+            owner_change.push(tape.scalar_string(d, b"last_owner_change"));
+            previous_owner.push(tape.to_int(d, b"previous_owner"));
+        }
+    }
+    let mut table = Table::new();
+    table.push("location_id", Column::Int(loc));
+    table.push("proximity", Column::Float(proximity));
+    table.push("proximity_propagation", Column::Float(propagation));
+    table.push("road_to_capital", Column::Bool(road));
+    table.push("cap_control", Column::Bool(cap_control));
+    table.push("prosperity", Column::Float(prosperity));
+    table.push("cultural_unity", Column::Float(cultural_unity));
+    table.push("religious_unity", Column::Float(religious_unity));
+    table.push("culture_id", Column::Int(culture));
+    table.push("religion_id", Column::Int(religion));
+    table.push("integration", Column::Str(integration));
+    table.push("cores", Column::Str(cores));
+    table.push("last_owner_change", Column::Str(owner_change));
+    table.push("previous_owner", Column::Int(previous_owner));
     table
 }
 
@@ -1247,6 +1313,53 @@ fn country_variables_table(tape: Option<&Tape>) -> Table {
     table
 }
 
+/// `countries.database.*.government`: one row per implemented privilege (`implemented_privileges[]`, slot null) and
+/// per implemented law (`implemented_laws.<law>`, slot = law key): object (privilege / policy) and the date it was
+/// set. Raw output only (the derived tables do not carry it).
+fn country_government_table(tape: Option<&Tape>) -> Table {
+    let (mut id, mut kind, mut slot, mut object, mut date) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
+        for entry in tape.entries(database) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let Some(country_id) = key_int(tape, entry.key) else { continue };
+            let government = tape.first_block(Some(entry.value), b"government");
+            if let Some(block) = tape.first_block(government, b"implemented_privileges") {
+                for item in tape.items(block) {
+                    if !tape.is_block(*item) {
+                        continue;
+                    }
+                    id.push(Some(country_id));
+                    kind.push(Some("privilege".to_string()));
+                    slot.push(None);
+                    object.push(tape.scalar_string(Some(*item), b"object"));
+                    date.push(tape.scalar_string(Some(*item), b"date"));
+                }
+            }
+            if let Some(block) = tape.first_block(government, b"implemented_laws") {
+                for law in tape.entries(block) {
+                    if !tape.is_block(law.value) {
+                        continue;
+                    }
+                    id.push(Some(country_id));
+                    kind.push(Some("law".to_string()));
+                    slot.push(Some(tape.text(law.key).into_owned()));
+                    object.push(tape.scalar_string(Some(law.value), b"object"));
+                    date.push(tape.scalar_string(Some(law.value), b"date"));
+                }
+            }
+        }
+    }
+    let mut table = Table::new();
+    table.push("country_id", Column::Int(id));
+    table.push("kind", Column::Str(kind));
+    table.push("slot", Column::Str(slot));
+    table.push("object", Column::Str(object));
+    table.push("date", Column::Str(date));
+    table
+}
+
 /// `countries.database.*.researched_advances`: one row per (country, researched advance).
 fn country_advances_table(tape: Option<&Tape>) -> Table {
     let (mut id, mut advance) = (Vec::new(), Vec::new());
@@ -1266,6 +1379,29 @@ fn country_advances_table(tape: Option<&Tape>) -> Table {
     let mut table = Table::new();
     table.push("country_id", Column::Int(id));
     table.push("advance", Column::Str(advance));
+    table
+}
+
+/// `countries.database.*.area_preferences`: one row per (country, area preference name) (AI conquest/exploration
+/// preferences, definitions in common/area_preferences).
+fn country_area_preferences_table(tape: Option<&Tape>) -> Table {
+    let (mut id, mut preference) = (Vec::new(), Vec::new());
+    if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
+        for entry in tape.entries(database) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let Some(country_id) = key_int(tape, entry.key) else { continue };
+            let Some(block) = tape.first_block(Some(entry.value), b"area_preferences") else { continue };
+            for value in tape.list_scalars(block) {
+                id.push(Some(country_id));
+                preference.push(Some(value.to_scalar_string()));
+            }
+        }
+    }
+    let mut table = Table::new();
+    table.push("country_id", Column::Int(id));
+    table.push("preference", Column::Str(preference));
     table
 }
 
@@ -1305,6 +1441,12 @@ fn country_ai_table(tape: Option<&Tape>) -> Table {
     let (mut trade_policy_strategy, mut tariff_income) = (Vec::new(), Vec::new());
     let (mut next_update, mut next_clear, mut queue_len) = (Vec::new(), Vec::new(), Vec::new());
     let (mut personality, mut loan_capacity, mut stability) = (Vec::new(), Vec::new(), Vec::new());
+    // EU5 1.4 currencies: currency_data.political_influence (MAXIMUM_POLITICAL_INFLUENCE 100) and religious_influence,
+    // with balance_history_2.<Currency> (the engine's per-currency balance entry) for both and for gold.
+    let (mut political_influence, mut religious_influence) = (Vec::new(), Vec::new());
+    let (mut pi_balance, mut ri_balance, mut gold_balance) = (Vec::new(), Vec::new(), Vec::new());
+    // counters.TownRights and the number of implemented privileges (government.implemented_privileges).
+    let (mut town_rights_counter, mut privileges_count) = (Vec::new(), Vec::new());
     // Budget sliders (economy.maintenances.<Name>Maintenance, 0..1) and the AI's saving mode.
     const SLIDERS: [&str; 10] = ["Court", "Army", "Navy", "Fort", "Cultural", "Colonial", "Diplomatic", "Exploration", "Food", "Upkeep"];
     let mut sliders: Vec<Vec<Option<f64>>> = vec![Vec::new(); SLIDERS.len()];
@@ -1394,6 +1536,18 @@ fn country_ai_table(tape: Option<&Tape>) -> Table {
             ));
             bankrupt.push(tape.scalar_string(economy, b"bankrupt"));
             war_exhaustion.push(tape.to_float(currency, b"war_exhaustion"));
+            political_influence.push(tape.to_float(currency, b"political_influence"));
+            religious_influence.push(tape.to_float(currency, b"religious_influence"));
+            let balance = tape.first_block(d, b"balance_history_2");
+            pi_balance.push(tape.to_float(balance, b"PoliticalInfluence"));
+            ri_balance.push(tape.to_float(balance, b"ReligiousInfluence"));
+            gold_balance.push(tape.to_float(balance, b"Gold"));
+            town_rights_counter.push(tape.to_int(tape.first_block(d, b"counters"), b"TownRights"));
+            privileges_count.push(Some(
+                tape.first_block(tape.first_block(d, b"government"), b"implemented_privileges")
+                    .map(|c| tape.items(c).len() as i64)
+                    .unwrap_or(0),
+            ));
             town_rights_cooldown.push(tape.scalar_string(tape.first_block(memory, b"cooldowns"), b"town_rights"));
             industry_promotion_cooldown
                 .push(tape.scalar_string(tape.first_block(memory, b"cooldowns"), b"industry_promotion"));
@@ -1457,6 +1611,13 @@ fn country_ai_table(tape: Option<&Tape>) -> Table {
     table.push("monthly_sailors", Column::Float(monthly_sailors));
     table.push("great_power_rank", Column::Int(gp_rank));
     table.push("tax_base", Column::Float(tax_base));
+    table.push("political_influence", Column::Float(political_influence));
+    table.push("religious_influence", Column::Float(religious_influence));
+    table.push("pi_balance", Column::Float(pi_balance));
+    table.push("ri_balance", Column::Float(ri_balance));
+    table.push("gold_balance", Column::Float(gold_balance));
+    table.push("town_rights_counter", Column::Int(town_rights_counter));
+    table.push("privileges_count", Column::Int(privileges_count));
     for (name, values) in SOCIETAL.iter().zip(societal) {
         table.push(&format!("sv_{name}"), Column::Float(values));
     }
@@ -1470,6 +1631,8 @@ fn constructions_table(tape: Option<&Tape>) -> Table {
     let (mut road_type, mut road_target, mut rank, mut upgrade_rgo, mut gold_spent) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut demand = Vec::new();
+    // actual_currency_spent.religious_influence / political_influence (buildings priced in influence, EU5 1.4).
+    let (mut ri_spent, mut pi_spent) = (Vec::new(), Vec::new());
     let (mut exploration_area, mut explorer) = (Vec::new(), Vec::new());
     if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
         for entry in tape.entries(database) {
@@ -1493,6 +1656,8 @@ fn constructions_table(tape: Option<&Tape>) -> Table {
             rank.push(tape.scalar_string(d, b"rank"));
             upgrade_rgo.push(tape.to_bool(d, b"upgrade_rgo"));
             gold_spent.push(tape.to_float(tape.first_block(d, b"actual_currency_spent"), b"gold"));
+            ri_spent.push(tape.to_float(tape.first_block(d, b"actual_currency_spent"), b"religious_influence"));
+            pi_spent.push(tape.to_float(tape.first_block(d, b"actual_currency_spent"), b"political_influence"));
             demand.push(tape.scalar_string(d, b"demand"));
             exploration_area.push(tape.scalar_string(d, b"exploration_area"));
             explorer.push(tape.to_int(d, b"explorer"));
@@ -1514,6 +1679,8 @@ fn constructions_table(tape: Option<&Tape>) -> Table {
     table.push("rank", Column::Str(rank));
     table.push("upgrade_rgo", Column::Bool(upgrade_rgo));
     table.push("gold_spent", Column::Float(gold_spent));
+    table.push("ri_spent", Column::Float(ri_spent));
+    table.push("pi_spent", Column::Float(pi_spent));
     table.push("demand", Column::Str(demand));
     table.push("exploration_area", Column::Str(exploration_area));
     table.push("explorer", Column::Int(explorer));
@@ -1756,17 +1923,21 @@ fn peace_offers_table(tape: Option<&Tape>) -> Table {
 /// countries_with_special_status_v2 (e.g. japanese_emperor, elector, free_city).
 fn io_special_status_table(tape: Option<&Tape>) -> Table {
     let (mut io, mut status, mut country) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut io_type, mut leader) = (Vec::new(), Vec::new());
     if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
         for entry in tape.entries(database) {
             if !tape.is_block(entry.value) {
                 continue;
             }
             let Some(io_id) = key_int(tape, entry.key) else { continue };
+            let (kind, lead) = (tape.scalar_string(Some(entry.value), b"type"), tape.to_int(Some(entry.value), b"leader"));
             if let Some(members) = tape.first_block(Some(entry.value), b"all_members") {
                 for sc in tape.list_scalars(members) {
                     io.push(Some(io_id));
                     status.push(Some("member".to_string()));
                     country.push(py_int(&sc.to_scalar_string()));
+                    io_type.push(kind.clone());
+                    leader.push(lead);
                 }
             }
             let Some(sp) = tape.first_block(Some(entry.value), b"countries_with_special_status_v2") else { continue };
@@ -1779,6 +1950,8 @@ fn io_special_status_table(tape: Option<&Tape>) -> Table {
                     io.push(Some(io_id));
                     status.push(Some(name.clone()));
                     country.push(py_int(&sc.to_scalar_string()));
+                    io_type.push(kind.clone());
+                    leader.push(lead);
                 }
             }
         }
@@ -1787,6 +1960,8 @@ fn io_special_status_table(tape: Option<&Tape>) -> Table {
     table.push("io_id", Column::Int(io));
     table.push("status", Column::Str(status));
     table.push("country_id", Column::Int(country));
+    table.push("io_type", Column::Str(io_type));
+    table.push("leader", Column::Int(leader));
     table
 }
 
@@ -1811,6 +1986,78 @@ fn situations_table(tape: Option<&Tape>) -> Table {
     table.push("start", Column::Str(start));
     table.push("end", Column::Str(end));
     table
+}
+
+/// `game_rules.setting`: one row per active game rule setting (e.g. historical_ai_choices).
+fn game_rules_table(tape: Option<&Tape>) -> Table {
+    let mut setting = Vec::new();
+    if let Some(tape) = tape {
+        if let Some(list) = tape.first_block(Some(tape.root), b"setting") {
+            for value in tape.list_scalars(list) {
+                setting.push(Some(value.to_scalar_string()));
+            }
+        }
+    }
+    let mut table = Table::new();
+    table.push("setting", Column::Str(setting));
+    table
+}
+
+/// One row per rebel movement (rebel_manager.database): owner country, identity (category, culture, religion,
+/// estate), supporting population (k), progress towards an uprising, last month's change, demand and name.
+/// `rebel_pops`: one row per supporting pop (rebel_id, pop_id); join pops.location_id for where they live.
+fn rebels_tables(tape: Option<&Tape>) -> (Table, Table) {
+    let mut id = Vec::new();
+    let (mut country, mut category, mut culture, mut religion, mut estate) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut population, mut progress, mut last, mut demand, mut name) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut pop_rebel, mut pop_id) = (Vec::new(), Vec::new());
+    if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
+        for entry in tape.entries(database) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let Some(rebel_id) = key_int(tape, entry.key) else { continue };
+            let d = Some(entry.value);
+            let identity = tape.first_block(d, b"identity");
+            id.push(Some(rebel_id));
+            country.push(tape.to_int(d, b"country"));
+            category.push(tape.scalar_string(identity, b"category"));
+            culture.push(tape.to_int(identity, b"culture"));
+            religion.push(tape.to_int(identity, b"religion"));
+            estate.push(tape.scalar_string(identity, b"estate"));
+            population.push(tape.to_float(d, b"population"));
+            progress.push(tape.to_float(d, b"progress"));
+            last.push(tape.to_float(d, b"last"));
+            demand.push(tape.scalar_string(d, b"rebel_demand"));
+            name.push(tape.scalar_string(d, b"name"));
+            if let Some(list) = tape.first(entry.value, b"pops").filter(|n| tape.is_block(*n)) {
+                for v in tape.list_scalars(list) {
+                    if let Some(p) = v.to_int() {
+                        pop_rebel.push(Some(rebel_id));
+                        pop_id.push(Some(p));
+                    }
+                }
+            }
+        }
+    }
+    let mut table = Table::new();
+    table.push("rebel_id", Column::Int(id));
+    table.push("country_id", Column::Int(country));
+    table.push("category", Column::Str(category));
+    table.push("culture_id", Column::Int(culture));
+    table.push("religion_id", Column::Int(religion));
+    table.push("estate", Column::Str(estate));
+    table.push("population", Column::Float(population));
+    table.push("progress", Column::Float(progress));
+    table.push("last", Column::Float(last));
+    table.push("rebel_demand", Column::Str(demand));
+    table.push("name", Column::Str(name));
+    let mut pops = Table::new();
+    pops.push("rebel_id", Column::Int(pop_rebel));
+    pops.push("pop_id", Column::Int(pop_id));
+    (table, pops)
 }
 
 /// One row per war (war_manager.database): attacker, target, start, war goal kind and its targets.
@@ -1953,6 +2200,163 @@ fn estates_table(tape: Option<&Tape>) -> Table {
     table
 }
 
+/// A save date `Y.M.D[.H]` as (year, month, day).
+fn parse_save_date(text: &str) -> Option<(i64, i64, i64)> {
+    let mut parts = text.split('.');
+    let y = parts.next()?.parse().ok()?;
+    let m = parts.next()?.parse().ok()?;
+    let d = parts.next()?.parse().ok()?;
+    Some((y, m, d))
+}
+
+/// Day of a 365-day year without leap days (the game's calendar) for (year, month, day), and back.
+const MONTH_DAYS: [i64; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+fn date_to_days((y, m, d): (i64, i64, i64)) -> i64 {
+    y * 365 + MONTH_DAYS[..(m.clamp(1, 12) - 1) as usize].iter().sum::<i64>() + d - 1
+}
+
+fn days_to_date(days: i64) -> String {
+    let (y, mut rest) = (days.div_euclid(365), days.rem_euclid(365));
+    let mut m = 0;
+    while rest >= MONTH_DAYS[m] {
+        rest -= MONTH_DAYS[m];
+        m += 1;
+    }
+    format!("{}.{}.{}", y, m + 1, rest + 1)
+}
+
+/// Truce end after the peace of `last_war` with war score share `war_score` (0..100): the game's truce lasts
+/// 12 x (TRUCE_YEARS + SCALED_TRUCE_YEARS x n / 100) months = 5 years at a white peace, 15 years at 100 %
+/// (engine decompile, private peaceai/notes_warscore.md section 7; vanilla defines 5 and 10). Whole months are
+/// added on the calendar, the fraction as 30-day months.
+fn truce_end(last_war: &str, war_score: i64) -> Option<String> {
+    let (y, m, d) = parse_save_date(last_war)?;
+    let months = 12.0 * (5.0 + 10.0 * war_score.unsigned_abs() as f64 / 100.0);
+    let whole = months.floor() as i64;
+    let total = (m - 1) + whole;
+    let (y2, m2) = (y + total.div_euclid(12), total.rem_euclid(12) + 1);
+    let days = date_to_days((y2, m2, d.min(MONTH_DAYS[(m2 - 1) as usize]))) + ((months - whole as f64) * 30.0).round() as i64;
+    Some(days_to_date(days))
+}
+
+/// Diplomacy (diplomacy_manager). `diplomacy`: one row per pair relation, kind = the block key
+/// (dependency, scripted_mutual, scripted_oneway, royal_marriage, annex, annul_treaties, war_reparations,
+/// casus_belli, opinion_improvement, ...), object = named_targets[].target.object (subject type, alliance,
+/// guarantee, casus belli); plus `rival` and `enemy` rows from the country blocks (rivals_2, enemies) and `truce`
+/// rows for truces still running at the save date (computed, see `truce_end`). `country_relations`: one row per
+/// country block relation that carries last_war, war or war_score (directed: country_id's view of other_id).
+fn diplomacy_tables(tape: Option<&Tape>, save_date: Option<&str>) -> (Table, Table) {
+    let (mut kind, mut first, mut second, mut object) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut start, mut expiration, mut progress, mut monthly) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut r_country, mut r_other, mut r_last_war, mut r_war) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut r_score, mut r_trust, mut r_disposition, mut r_truce) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let today = save_date.and_then(parse_save_date).map(date_to_days);
+    if let Some(tape) = tape {
+        for entry in tape.entries(tape.root) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let d = Some(entry.value);
+            if let Some(country_id) = key_int(tape, entry.key) {
+                if let Some(rivals) = tape.first_block(tape.first_block(d, b"rivals_2"), b"list") {
+                    for item in tape.items(rivals) {
+                        let p = Some(*item);
+                        kind.push(Some("rival".to_string()));
+                        first.push(Some(country_id));
+                        second.push(tape.to_int(p, b"country"));
+                        object.push(None);
+                        start.push(tape.scalar_string(p, b"date"));
+                        expiration.push(None);
+                        progress.push(None);
+                        monthly.push(None);
+                    }
+                }
+                if let Some(enemies) = tape.first_block(d, b"enemies") {
+                    for sc in tape.list_scalars(enemies) {
+                        kind.push(Some("enemy".to_string()));
+                        first.push(Some(country_id));
+                        second.push(sc.to_int());
+                        object.push(None);
+                        start.push(None);
+                        expiration.push(None);
+                        progress.push(None);
+                        monthly.push(None);
+                    }
+                }
+                let Some(relations) = tape.first_block(d, b"relations") else { continue };
+                for rel in tape.entries(relations) {
+                    if !tape.is_block(rel.value) {
+                        continue;
+                    }
+                    let r = Some(rel.value);
+                    let (last_war, war, score) = (tape.scalar_string(r, b"last_war"), tape.to_int(r, b"war"), tape.to_int(r, b"war_score"));
+                    if last_war.is_none() && war.is_none() && score.is_none() {
+                        continue;
+                    }
+                    let other = key_int(tape, rel.key);
+                    let truce = match (&last_war, war) {
+                        (Some(lw), None) => truce_end(lw, score.unwrap_or(0)),
+                        _ => None,
+                    };
+                    if let (Some(end), Some(today)) = (&truce, today) {
+                        if parse_save_date(end).map(date_to_days).is_some_and(|e| e > today) {
+                            kind.push(Some("truce".to_string()));
+                            first.push(Some(country_id));
+                            second.push(other);
+                            object.push(None);
+                            start.push(last_war.clone());
+                            expiration.push(Some(end.clone()));
+                            progress.push(score.map(|s| s as f64));
+                            monthly.push(None);
+                        }
+                    }
+                    r_country.push(Some(country_id));
+                    r_other.push(other);
+                    r_last_war.push(last_war);
+                    r_war.push(war);
+                    r_score.push(score);
+                    r_trust.push(tape.to_float(r, b"trust"));
+                    r_disposition.push(tape.scalar_string(r, b"disposition"));
+                    r_truce.push(truce);
+                }
+                continue;
+            }
+            let targets = tape.first_block(d, b"named_targets");
+            let obj = targets.and_then(|t| {
+                tape.items(t).iter().find_map(|item| tape.scalar_string(tape.first_block(Some(*item), b"target"), b"object"))
+            });
+            kind.push(Some(tape.text(entry.key).to_string()));
+            first.push(tape.to_int(d, b"first"));
+            second.push(tape.to_int(d, b"second"));
+            object.push(obj);
+            start.push(tape.scalar_string(d, b"start_date"));
+            expiration.push(tape.scalar_string(d, b"expiration_date"));
+            progress.push(tape.to_float(d, b"progress"));
+            monthly.push(tape.to_float(d, b"monthly"));
+        }
+    }
+    let mut table = Table::new();
+    table.push("kind", Column::Str(kind));
+    table.push("first", Column::Int(first));
+    table.push("second", Column::Int(second));
+    table.push("object", Column::Str(object));
+    table.push("start_date", Column::Str(start));
+    table.push("expiration_date", Column::Str(expiration));
+    table.push("progress", Column::Float(progress));
+    table.push("monthly", Column::Float(monthly));
+    let mut relations = Table::new();
+    relations.push("country_id", Column::Int(r_country));
+    relations.push("other_id", Column::Int(r_other));
+    relations.push("last_war", Column::Str(r_last_war));
+    relations.push("war", Column::Int(r_war));
+    relations.push("war_score", Column::Int(r_score));
+    relations.push("trust", Column::Float(r_trust));
+    relations.push("disposition", Column::Str(r_disposition));
+    relations.push("truce_end", Column::Str(r_truce));
+    (table, relations)
+}
+
 fn section_block<'a>(sections: &HashMap<String, SectionValue>, key: &str) -> Result<(usize, usize)> {
     match sections.get(key) {
         Some(SectionValue::Block { start, end }) => Ok((*start, *end)),
@@ -2030,6 +2434,8 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
     let country_tariffs = country_tariffs_table(countries_tape.as_ref());
     let country_variables = country_variables_table(countries_tape.as_ref());
     let country_advances = country_advances_table(countries_tape.as_ref());
+    let country_government = country_government_table(countries_tape.as_ref());
+    let country_area_preferences = country_area_preferences_table(countries_tape.as_ref());
     let peace_offers = peace_offers_table(countries_tape.as_ref());
     let mut timed = TimedModifierRows::default();
     if let Some(t) = countries_tape.as_ref() {
@@ -2079,6 +2485,14 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
     let situations = match sections.contains_key("situation_manager") {
         true => situations_table(Some(&parse("situation_manager")?)),
         false => situations_table(None),
+    };
+    let game_rules = match sections.contains_key("game_rules") {
+        true => game_rules_table(Some(&parse("game_rules")?)),
+        false => game_rules_table(None),
+    };
+    let (rebels, rebel_pops) = match sections.contains_key("rebel_manager") {
+        true => rebels_tables(Some(&parse("rebel_manager")?)),
+        false => rebels_tables(None),
     };
     let (war_participants, wars) = match sections.contains_key("war_manager") {
         true => {
@@ -2130,11 +2544,16 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
     slug_table.push("location_id", Column::Int(slug_ids));
     slug_table.push("slug", Column::Str(slug_values));
 
+    let (diplomacy, country_relations) = match sections.contains_key("diplomacy_manager") {
+        true => diplomacy_tables(Some(&parse("diplomacy_manager")?), date.as_deref()),
+        false => diplomacy_tables(None, None),
+    };
     let located = locations_table(&locations, &slugs, &pops);
     let location_variables = location_variables_table(&locations);
     let location_estate_tax = location_estate_tax_table(&locations);
     let location_institutions = location_institutions_table(&locations);
     let location_war = location_war_table(&locations);
+    let location_state = location_state_table(&locations);
     let location_pop_changes = location_pop_changes_table(&locations);
     timed_modifiers_rows(&locations, locations.first_block(Some(locations.root), b"locations"), "location", &mut timed);
     let timed_modifiers = timed.into_table();
@@ -2216,12 +2635,19 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("country_tariffs", country_tariffs),
             ("country_variables", country_variables),
             ("country_advances", country_advances),
+            ("country_government", country_government),
+            ("country_area_preferences", country_area_preferences),
+            ("game_rules", game_rules),
             ("constructions", constructions),
             ("war_participants", war_participants),
             ("wars", wars),
+            ("rebels", rebels),
+            ("rebel_pops", rebel_pops),
             ("peace_offers", peace_offers),
             ("situations", situations),
             ("io_special_status", io_special_status),
+            ("diplomacy", diplomacy),
+            ("country_relations", country_relations),
             ("trades", trades),
             ("merchants", merchants),
             ("estates", estates),
@@ -2240,6 +2666,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("location_estate_tax", location_estate_tax),
             ("location_institutions", location_institutions),
             ("location_war", location_war),
+            ("location_state", location_state),
             ("location_pop_changes", location_pop_changes),
             ("timed_modifiers", timed_modifiers),
             ("disasters", disasters),
@@ -2270,6 +2697,21 @@ mod tests {
         assert_eq!(rows.modifier, vec![Some("looted".to_string()), Some("x".to_string())]);
         assert_eq!(rows.size, vec![Some(1.0), Some(0.5)]);
         assert_eq!(rows.into_table().rows(), 2);
+    }
+
+    #[test]
+    fn diplomacy_rows_per_relation_and_running_truce() {
+        let text = b"{ 7 = { last_war = 1560.1.1 enemies = { 9 } rivals_2 = { list = { { country = 9 date = 1500.2.3 } } } relations = { 9 = { trust = 40 disposition = hostile last_war = 1570.3.1 war_score = 50 } 10 = { trust = 1 } 11 = { last_war = 1500.1.1 } } } dependency = { first = 7 second = 12 named_targets = { { flag = subject_type target = { type = subject_type object = union } } } start_date = 1400.1.1 } scripted_mutual = { first = 7 second = 13 named_targets = { { flag = scripted_relation_type target = { type = relation_type object = alliance } } } start_date = 1450.1.1 } annex = { first = 7 second = 12 progress = 20.5 monthly = 0.5 start_date = 1570.1.1 } }";
+        let tape = Tape::parse(text, 0, text.len()).unwrap();
+        let (diplomacy, relations) = diplomacy_tables(Some(&tape), Some("1575.1.1"));
+        // rival, enemy, truce (7-9 only: 7-11 ended in 1505), dependency, scripted_mutual, annex
+        assert_eq!(diplomacy.rows(), 6);
+        assert_eq!(relations.rows(), 2);
+        // 50 % war score: 5 + 10 x 0.5 = 10 years
+        assert_eq!(truce_end("1570.3.1", 50).as_deref(), Some("1580.3.1"));
+        assert_eq!(truce_end("1500.1.1", 0).as_deref(), Some("1505.1.1"));
+        assert_eq!(truce_end("1500.1.1", 5).as_deref(), Some("1505.7.1"));
+        assert_eq!(diplomacy_tables(None, None).0.rows(), 0);
     }
 
     #[test]

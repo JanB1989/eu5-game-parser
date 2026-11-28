@@ -174,7 +174,23 @@ game patch from a few saves spread over the timeline.
   the save's spelling); `takers`/`givers` space-joined country ids, `kind` the item key (cede_city, gold,
   war_reparations, become_subject, annul_treaties, ...), `text` its content (`{location=N}` for cede_city). These are
   the AI's ideal deals, not what it signs; judge peace behaviour by ownership changes between saves.
-- `io_special_status` (io_id, status, country_id): `international_organization_manager.database.*.countries_with_special_status_v2` (e.g. japanese_emperor, elector, free_city); status "member" rows list every member (all_members).
+- `diplomacy` (kind, first, second, object, start_date, expiration_date, progress, monthly): one row per pair relation
+  of `diplomacy_manager`. `kind` is the block key: `dependency` (first = overlord, second = subject, object = subject
+  type: vassal, union, dominion, tributary, ...), `scripted_mutual` (object alliance, ...), `scripted_oneway` (first
+  gives, second receives; object guarantee, ...), `royal_marriage`, `annex` (progress, monthly), `annul_treaties`,
+  `war_reparations`, `casus_belli` (object = CB type), `opinion_improvement`, `building_spy_network`,
+  `create_casus_belli`, `support_rebels`; plus per country block `rival` (rivals_2, start_date = since) and `enemy`
+  (enemies), and `truce` (computed, below) for every truce still running at the save date (start_date = peace date,
+  progress = war score share).
+- `country_relations` (country_id, other_id, last_war, war, war_score, trust, disposition, truce_end): the relations
+  of `diplomacy_manager.<country>.relations.<other>` that carry last_war, war or war_score (directed: country_id's
+  view; both directions are saved). `war` = id of the war the two are fighting now. **Truces have no field of their
+  own** (1.4.9): a truce is `last_war` (date of the last peace between the two) plus the war score share `war_score`
+  (0..100) the peace used; the game's truce lasts 12 x (TRUCE_YEARS 5 + SCALED_TRUCE_YEARS 10 x war_score / 100)
+  months (engine decompile, private `peaceai/notes_warscore.md` section 7), so `truce_end` is computed here
+  (null while at war; 5 years after a white peace, 15 after a 100 % deal; the fraction of a month as 30 days).
+- `io_special_status` (io_id, status, country_id, io_type, leader; io_type = the organization's `type`, e.g. hre,
+  union (personal unions are organizations, not dependencies), defensive_league, coalition, leader = its `leader` country): `international_organization_manager.database.*.countries_with_special_status_v2` (e.g. japanese_emperor, elector, free_city); status "member" rows list every member (all_members).
 - `situations` (situation, status, start, end): `situation_manager.<name>` (status before/active/after, dates).
 - `provinces_raw` (province_id, province_definition, capital_location_id, owner_country_id): one row per province
   and owner (`provinces.database`; a province split between owners has one entry, with its own capital, per owner).
