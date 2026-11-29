@@ -1484,6 +1484,9 @@ fn country_ai_table(tape: Option<&Tape>) -> Table {
     // great power rank, and the last entry of historical_tax_base (the AI's colonial charter gate reads tax base).
     let (mut colonial_range, mut naval_range, mut expected_navy) = (Vec::new(), Vec::new(), Vec::new());
     let (mut max_sailors, mut monthly_sailors, mut gp_rank, mut tax_base) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    // Manpower (2026-11-29): the engine's expected army size, the pool, its cap and last month's flows.
+    let (mut expected_army, mut manpower, mut max_manpower) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut monthly_manpower, mut manpower_income, mut manpower_expense) = (Vec::new(), Vec::new(), Vec::new());
     if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
         for entry in tape.entries(database) {
             if !tape.is_block(entry.value) {
@@ -1559,6 +1562,12 @@ fn country_ai_table(tape: Option<&Tape>) -> Table {
             expected_navy.push(tape.to_float(d, b"expected_navy_size"));
             max_sailors.push(tape.to_float(d, b"max_sailors"));
             monthly_sailors.push(tape.to_float(d, b"monthly_sailors"));
+            expected_army.push(tape.to_float(d, b"expected_army_size"));
+            manpower.push(tape.to_float(tape.first_block(d, b"currency_data"), b"manpower"));
+            max_manpower.push(tape.to_float(d, b"max_manpower"));
+            monthly_manpower.push(tape.to_float(d, b"monthly_manpower"));
+            manpower_income.push(tape.to_float(d, b"last_month_manpower_income"));
+            manpower_expense.push(tape.to_float(d, b"last_months_manpower_expense"));
             gp_rank.push(tape.to_int(d, b"great_power_rank"));
             tax_base.push(
                 tape.first_block(d, b"historical_tax_base")
@@ -1609,6 +1618,12 @@ fn country_ai_table(tape: Option<&Tape>) -> Table {
     table.push("expected_navy_size", Column::Float(expected_navy));
     table.push("max_sailors", Column::Float(max_sailors));
     table.push("monthly_sailors", Column::Float(monthly_sailors));
+    table.push("expected_army_size", Column::Float(expected_army));
+    table.push("manpower", Column::Float(manpower));
+    table.push("max_manpower", Column::Float(max_manpower));
+    table.push("monthly_manpower", Column::Float(monthly_manpower));
+    table.push("last_month_manpower_income", Column::Float(manpower_income));
+    table.push("last_months_manpower_expense", Column::Float(manpower_expense));
     table.push("great_power_rank", Column::Int(gp_rank));
     table.push("tax_base", Column::Float(tax_base));
     table.push("political_influence", Column::Float(political_influence));
