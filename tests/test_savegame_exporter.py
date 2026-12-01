@@ -305,6 +305,8 @@ def test_write_savegame_parquet_writes_all_tables(tmp_path: Path) -> None:
         "estate_ledger",
         "location_estate_tax",
         "country_advances",
+        "disease_outbreaks",
+        "disease_deaths",
     }
     assert {path.stem for path in output.glob("*.parquet")} == expected
     core_expected = expected - {
@@ -328,6 +330,8 @@ def test_write_savegame_parquet_writes_all_tables(tmp_path: Path) -> None:
         "loans",
         "characters",
         "dynasties",
+        "disease_outbreaks",
+        "disease_deaths",
     }
     for name in core_expected:
         assert pl.read_parquet(output / f"{name}.parquet").height >= 1
