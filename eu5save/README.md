@@ -151,8 +151,14 @@ game patch from a few saves spread over the timeline.
   `disease_outbreak_manager`. The save keeps every outbreak since 1337 and each country's deaths per outbreak, also
   after it died out and after the country died, so one save holds the whole run's disease deaths (cumulative; the
   difference of two saves is the deaths in between). Deaths are per country, not per location.
-- `disease_outbreak_locations` (outbreak_id, location_id): every location an outbreak ever reached
-  (`locations_ever_affected`, sea zones included); about 300k rows in an 1837 save.
+- `disease_outbreak_locations` (outbreak_id, location_id): every location the save lists for an outbreak
+  (`locations_ever_affected`, sea zones included); about 300k rows in an 1837 save. Far from every place it struck:
+  in 1352 the Black Death lists 4 of France's 169 locations while France lost 46 % of its people. Engine-only.
+- `disease_location_state` (disease, location_id, date, origin, percent, resistance, stagnated_counter): each disease's
+  state per location (`data[].locations[]`, fixed-point numbers raw). `resistance` rises where the disease passed
+  (Black Death 1347-1352, Western Europe: about 0.06e9 to 1.0e9; correlation with the location's population change
+  -0.94), so its rise between two saves marks the places a disease struck. `date` is no infection date (still the
+  1337 setup date in 1352). Kept in the dataset.
 - `explorations` (exploration_id, country_id, character_id, area, from, to, location, progress): every running
   exploration (`exploration_manager.database`). `colonies` (colony_id, country_id, prov, target, months, migrations):
   every colonial charter (`colony_manager.database`; prov = target province key, target = location being settled).
