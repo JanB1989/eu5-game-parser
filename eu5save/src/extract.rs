@@ -444,11 +444,13 @@ fn location_pop_changes_table(tape: &Tape) -> Table {
 /// Disease outbreaks (`disease_outbreak_manager`). `disease_outbreaks`: one row per outbreak in `database`
 /// (outbreak_id, disease, origin location, outbreak_date, died_out_date, locations_now, locations_ever,
 /// max_sub_units). `disease_deaths`: `data[].countries[].deaths[]`, one row per disease, country and outbreak
-/// (disease, country_id, outbreak_id, deaths; deaths in k people as the save keeps them).
-fn disease_tables(tape: Option<&Tape>) -> (Table, Table) {
+/// (disease, country_id, outbreak_id, deaths; deaths in k people as the save keeps them). `disease_outbreak_locations`:
+/// every location an outbreak ever reached (`database.*.locations_ever_affected`), outbreak_id and location_id.
+fn disease_tables(tape: Option<&Tape>) -> (Table, Table, Table) {
     let (mut o_id, mut o_disease, mut o_origin, mut o_date) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (mut o_died, mut o_now, mut o_ever, mut o_max) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (mut d_disease, mut d_country, mut d_outbreak, mut d_deaths) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut l_outbreak, mut l_location) = (Vec::new(), Vec::new());
     if let Some(tape) = tape {
         let count = |node: Option<NodeId>| -> Option<i64> {
             let node = node?;
@@ -472,7 +474,21 @@ fn disease_tables(tape: Option<&Tape>) -> (Table, Table) {
                 o_date.push(tape.scalar_string(d, b"outbreak_date"));
                 o_died.push(tape.scalar_string(d, b"died_out_date"));
                 o_now.push(count(tape.first(entry.value, b"locations")).or(Some(0)));
-                o_ever.push(count(tape.first(entry.value, b"locations_ever_affected")).or(Some(0)));
+                let ever = tape.first(entry.value, b"locations_ever_affected");
+                o_ever.push(count(ever).or(Some(0)));
+                if let Some(node) = ever {
+                    if tape.is_block(node) {
+                        for value in tape.list_scalars(node) {
+                            if let Some(location) = value.to_int() {
+                                l_outbreak.push(Some(id));
+                                l_location.push(Some(location));
+                            }
+                        }
+                    } else if let Some(location) = tape.scalar(node).and_then(|v| v.to_int()) {
+                        l_outbreak.push(Some(id));
+                        l_location.push(Some(location));
+                    }
+                }
                 o_max.push(tape.to_int(d, b"max_sub_units"));
             }
         }
@@ -510,7 +526,10 @@ fn disease_tables(tape: Option<&Tape>) -> (Table, Table) {
     deaths.push("country_id", Column::Int(d_country));
     deaths.push("outbreak_id", Column::Int(d_outbreak));
     deaths.push("deaths", Column::Float(d_deaths));
-    (outbreaks, deaths)
+    let mut locations = Table::new();
+    locations.push("outbreak_id", Column::Int(l_outbreak));
+    locations.push("location_id", Column::Int(l_location));
+    (outbreaks, deaths, locations)
 }
 
 /// Timed modifiers of every block in `database` (countries, provinces) or `locations` (locations), appended to
@@ -2538,7 +2557,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
         true => disasters_table(Some(&parse("disaster_manager")?)),
         false => disasters_table(None),
     };
-    let (disease_outbreaks, disease_deaths) = match sections.contains_key("disease_outbreak_manager") {
+    let (disease_outbreaks, disease_deaths, disease_outbreak_locations) = match sections.contains_key("disease_outbreak_manager") {
         true => disease_tables(Some(&parse("disease_outbreak_manager")?)),
         false => disease_tables(None),
     };
@@ -2764,6 +2783,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("disasters", disasters),
             ("disease_outbreaks", disease_outbreaks),
             ("disease_deaths", disease_deaths),
+            ("disease_outbreak_locations", disease_outbreak_locations),
             ("languages", languages),
             ("cultures", cultures),
             ("roads", roads),
@@ -2839,9 +2859,10 @@ mod tests {
     fn disease_rows_per_outbreak_and_country_deaths() {
         let text = b"{ data = { { type = smallpox countries = { { county = 5 deaths = { { deaths = 1.5 disease_outbreak = 9 } { deaths = 0.25 disease_outbreak = 11 } } } } } } database = { 9 = { outbreak_date = 1337.8.1 died_out_date = 1340.1.1 locations_ever_affected = { 1 2 3 } locations = 4 parameter = { origin = 4 type = smallpox } } 11 = { outbreak_date = 1341.1.1 locations_ever_affected = 7 parameter = { origin = 7 type = smallpox } } } }";
         let tape = Tape::parse(text, 0, text.len()).unwrap();
-        let (outbreaks, deaths) = disease_tables(Some(&tape));
+        let (outbreaks, deaths, locations) = disease_tables(Some(&tape));
         assert_eq!(outbreaks.rows(), 2);
         assert_eq!(deaths.rows(), 2);
+        assert_eq!(locations.rows(), 4); // 1 2 3 of outbreak 9, 7 of outbreak 11
         assert_eq!(disease_tables(None).1.rows(), 0);
     }
 

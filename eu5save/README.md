@@ -151,6 +151,8 @@ game patch from a few saves spread over the timeline.
   `disease_outbreak_manager`. The save keeps every outbreak since 1337 and each country's deaths per outbreak, also
   after it died out and after the country died, so one save holds the whole run's disease deaths (cumulative; the
   difference of two saves is the deaths in between). Deaths are per country, not per location.
+- `disease_outbreak_locations` (outbreak_id, location_id): every location an outbreak ever reached
+  (`locations_ever_affected`, sea zones included); about 300k rows in an 1837 save.
 - `explorations` (exploration_id, country_id, character_id, area, from, to, location, progress): every running
   exploration (`exploration_manager.database`). `colonies` (colony_id, country_id, prov, target, months, migrations):
   every colonial charter (`colony_manager.database`; prov = target province key, target = location being settled).
