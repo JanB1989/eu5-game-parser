@@ -64,6 +64,8 @@ DATASET_ENGINE_TABLES = (
     "estate_ledger",
     "location_estate_tax",
     "country_advances",
+    "disease_outbreaks",
+    "disease_deaths",
 )
 # A dataset table whose engine file has another name: `estates` stays the empty extended table of older snapshots.
 DATASET_TABLE_FILES = {"estate_ledger": "estates"}
