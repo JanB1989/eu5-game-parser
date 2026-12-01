@@ -31,6 +31,8 @@ pub fn finish(mut extracted: Extracted, game: &GameData) -> Vec<(&'static str, T
     let location_pop_changes = take("location_pop_changes");
     let timed_modifiers = take("timed_modifiers");
     let disasters = take("disasters");
+    let disease_outbreaks = take("disease_outbreaks");
+    let disease_deaths = take("disease_deaths");
     let languages = take("languages");
     let cultures = take("cultures");
     let roads = take("roads");
@@ -108,6 +110,8 @@ pub fn finish(mut extracted: Extracted, game: &GameData) -> Vec<(&'static str, T
         ("location_pop_changes", location_pop_changes),
         ("timed_modifiers", timed_modifiers),
         ("disasters", disasters),
+        ("disease_outbreaks", disease_outbreaks),
+        ("disease_deaths", disease_deaths),
         ("languages", languages),
         ("cultures", cultures),
         ("roads", roads),

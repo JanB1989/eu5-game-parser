@@ -145,6 +145,12 @@ game patch from a few saves spread over the timeline.
   type by cause (`population.pop_stats.<type>.changes`, k people): Reproduction, Starvation, MigrationIn/Out,
   PromotionIn/Out, DemotionIn/Out, Assimilation, Conversion, LeviesIn/Out, SlaveTrade, Disease, Events. One month
   only, so aggregate over many locations or several saves.
+  Disease deaths never appear there (none even in the Black Death saves): read `disease_deaths`.
+- `disease_outbreaks` (outbreak_id, disease, origin, outbreak_date, died_out_date, locations_now, locations_ever,
+  max_sub_units) and `disease_deaths` (disease, country_id, outbreak_id, deaths in k people), from
+  `disease_outbreak_manager`. The save keeps every outbreak since 1337 and each country's deaths per outbreak, also
+  after it died out and after the country died, so one save holds the whole run's disease deaths (cumulative; the
+  difference of two saves is the deaths in between). Deaths are per country, not per location.
 - `explorations` (exploration_id, country_id, character_id, area, from, to, location, progress): every running
   exploration (`exploration_manager.database`). `colonies` (colony_id, country_id, prov, target, months, migrations):
   every colonial charter (`colony_manager.database`; prov = target province key, target = location being settled).
