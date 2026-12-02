@@ -19,7 +19,7 @@ pub const REFERENCE_SECTIONS: [&str; 4] = ["population", "countries", "provinces
 /// Small optional sections (languages and cultures; older saves may lack them).
 pub const LANGUAGE_SECTIONS: [&str; 4] = ["language_manager", "culture_manager", "road_network", "religion_manager"];
 /// Optional sections read for the AI building study (constructions in progress).
-pub const AI_SECTIONS: [&str; 16] = [
+pub const AI_SECTIONS: [&str; 17] = [
     "construction_manager",
     "disease_outbreak_manager",
     "war_manager",
@@ -36,6 +36,7 @@ pub const AI_SECTIONS: [&str; 16] = [
     "situation_manager",
     "international_organization_manager",
     "rebel_manager",
+    "game_rules",
 ];
 pub const POP_TYPES: [&str; 8] = ["nobles", "clergy", "burghers", "laborers", "soldiers", "peasants", "slaves", "tribesmen"];
 
@@ -1521,6 +1522,85 @@ fn country_area_preferences_table(tape: Option<&Tape>) -> Table {
     table
 }
 
+/// `countries.database.*.ai_memory.ai_conquer_desires` and `.potential_expansion_targets` (the AI's conquer desire
+/// map; raw extract only, not in the derived tables). `loc` holds `desire=location` entries and
+/// `desire={start extra start extra ...}` runs (locations start..=start+extra); an odd-length list is read as plain
+/// ids. Tables: `country_conquer_desire_locations` (country_id, location_id, desire),
+/// `country_conquer_desire_targets` (country_id, target_id, score, locations) and `country_expansion_targets`
+/// (country_id, target_id, position in the saved list).
+fn country_conquer_desire_tables(tape: Option<&Tape>) -> (Table, Table, Table) {
+    let (mut l_country, mut l_location, mut l_desire) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut c_country, mut c_target, mut c_score, mut c_locations) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut e_country, mut e_target, mut e_position) = (Vec::new(), Vec::new(), Vec::new());
+    if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
+        for entry in tape.entries(database) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let Some(country_id) = key_int(tape, entry.key) else { continue };
+            let memory = tape.first_block(Some(entry.value), b"ai_memory");
+            if let Some(targets) = tape.first_block(memory, b"potential_expansion_targets") {
+                for (position, value) in tape.list_scalars(targets).enumerate() {
+                    if let Some(target) = value.to_int() {
+                        e_country.push(Some(country_id));
+                        e_target.push(Some(target));
+                        e_position.push(Some(position as i64));
+                    }
+                }
+            }
+            let Some(desires) = tape.first_block(memory, b"ai_conquer_desires") else { continue };
+            if let Some(loc) = tape.first_block(Some(desires), b"loc") {
+                for item in tape.entries(loc) {
+                    let Some(desire) = crate::pyscalar::py_float(&tape.text(item.key)) else { continue };
+                    let mut push = |location: i64| {
+                        l_country.push(Some(country_id));
+                        l_location.push(Some(location));
+                        l_desire.push(Some(desire));
+                    };
+                    if tape.is_block(item.value) {
+                        let ids: Vec<i64> = tape.list_scalars(item.value).filter_map(|s| s.to_int()).collect();
+                        if ids.len() % 2 == 1 {
+                            ids.iter().for_each(|&id| push(id));
+                        } else {
+                            for pair in ids.chunks(2) {
+                                (0..=pair[1].max(0)).for_each(|k| push(pair[0] + k));
+                            }
+                        }
+                    } else if let Some(id) = tape.scalar(item.value).and_then(|s| s.to_int()) {
+                        push(id);
+                    }
+                }
+            }
+            if let Some(country) = tape.first_block(Some(desires), b"country") {
+                for item in tape.entries(country) {
+                    let Some(target) = key_int(tape, item.key) else { continue };
+                    if !tape.is_block(item.value) {
+                        continue;
+                    }
+                    c_country.push(Some(country_id));
+                    c_target.push(Some(target));
+                    c_score.push(tape.to_float(Some(item.value), b"score"));
+                    c_locations.push(tape.to_int(Some(item.value), b"locations"));
+                }
+            }
+        }
+    }
+    let mut locations = Table::new();
+    locations.push("country_id", Column::Int(l_country));
+    locations.push("location_id", Column::Int(l_location));
+    locations.push("desire", Column::Float(l_desire));
+    let mut targets = Table::new();
+    targets.push("country_id", Column::Int(c_country));
+    targets.push("target_id", Column::Int(c_target));
+    targets.push("score", Column::Float(c_score));
+    targets.push("locations", Column::Int(c_locations));
+    let mut expansion = Table::new();
+    expansion.push("country_id", Column::Int(e_country));
+    expansion.push("target_id", Column::Int(e_target));
+    expansion.push("position", Column::Int(e_position));
+    (locations, targets, expansion)
+}
+
 /// Trade policies (EU5 1.4): countries.database.*.goods_import_tariffs / goods_export_tariffs, one row per
 /// (country, direction, good). Positive rate = tariff, negative = subvention; the game clamps it to max_tariff /
 /// max_trade_subventions where it is used.
@@ -2567,6 +2647,8 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
     let country_advances = country_advances_table(countries_tape.as_ref());
     let country_government = country_government_table(countries_tape.as_ref());
     let country_area_preferences = country_area_preferences_table(countries_tape.as_ref());
+    let (country_conquer_desire_locations, country_conquer_desire_targets, country_expansion_targets) =
+        country_conquer_desire_tables(countries_tape.as_ref());
     let peace_offers = peace_offers_table(countries_tape.as_ref());
     let mut timed = TimedModifierRows::default();
     if let Some(t) = countries_tape.as_ref() {
@@ -2772,6 +2854,9 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("country_advances", country_advances),
             ("country_government", country_government),
             ("country_area_preferences", country_area_preferences),
+            ("country_conquer_desire_locations", country_conquer_desire_locations),
+            ("country_conquer_desire_targets", country_conquer_desire_targets),
+            ("country_expansion_targets", country_expansion_targets),
             ("game_rules", game_rules),
             ("constructions", constructions),
             ("war_participants", war_participants),
