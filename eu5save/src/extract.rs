@@ -347,7 +347,8 @@ fn location_war_table(tape: &Tape) -> Table {
 
 /// Per-location state of the owner's hold on it: proximity (0..100) and how far it propagates, road to the capital,
 /// prosperity, cultural/religious unity, the location's culture/religion, the owner's integration status (core,
-/// integrated, conquered, ...), every core holder (space-joined country ids), last owner change and previous owner.
+/// integrated, conquered, ...), every core holder (space-joined country ids), last owner change, previous owner and
+/// the current winter level (`winter`: mild / normal / severe, null without one).
 fn location_state_table(tape: &Tape) -> Table {
     let mut loc = Vec::new();
     let (mut proximity, mut propagation, mut prosperity) = (Vec::new(), Vec::new(), Vec::new());
@@ -355,6 +356,7 @@ fn location_state_table(tape: &Tape) -> Table {
     let (mut road, mut cap_control) = (Vec::new(), Vec::new());
     let (mut culture, mut religion, mut integration, mut cores) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (mut owner_change, mut previous_owner) = (Vec::new(), Vec::new());
+    let mut winter = Vec::new();
     if let Some(locations) = tape.first_block(Some(tape.root), b"locations") {
         for entry in tape.entries(locations) {
             if !tape.is_block(entry.value) {
@@ -390,6 +392,7 @@ fn location_state_table(tape: &Tape) -> Table {
             cores.push(if holders.is_empty() { None } else { Some(holders.join(" ")) });
             owner_change.push(tape.scalar_string(d, b"last_owner_change"));
             previous_owner.push(tape.to_int(d, b"previous_owner"));
+            winter.push(tape.scalar_string(d, b"winter"));
         }
     }
     let mut table = Table::new();
@@ -407,6 +410,7 @@ fn location_state_table(tape: &Tape) -> Table {
     table.push("cores", Column::Str(cores));
     table.push("last_owner_change", Column::Str(owner_change));
     table.push("previous_owner", Column::Int(previous_owner));
+    table.push("winter", Column::Str(winter));
     table
 }
 
@@ -1562,7 +1566,7 @@ fn country_variables_table(tape: Option<&Tape>) -> Table {
 
 /// `countries.database.*.government`: one row per implemented privilege (`implemented_privileges[]`, slot null) and
 /// per implemented law (`implemented_laws.<law>`, slot = law key): object (privilege / policy) and the date it was
-/// set. Raw output only (the derived tables do not carry it).
+/// set. Kept in the final tables since 2026-12-04 (the start food model reads the privileges and law policies).
 fn country_government_table(tape: Option<&Tape>) -> Table {
     let (mut id, mut kind, mut slot, mut object, mut date) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
@@ -3048,6 +3052,32 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn location_state_reads_winter() {
+        let text = b"{ locations = { 1 = { owner = 5 winter = normal prosperity = 0.5 } 2 = { owner = 5 } } }";
+        let tape = Tape::parse(text, 0, text.len()).unwrap();
+        let table = location_state_table(&tape);
+        assert_eq!(table.rows(), 2);
+        let winter = table.columns.iter().find(|(name, _)| *name == "winter").map(|(_, c)| c).unwrap();
+        match winter {
+            Column::Str(values) => assert_eq!(values, &vec![Some("normal".to_string()), None]),
+            _ => panic!("winter is not a string column"),
+        }
+    }
+
+    #[test]
+    fn country_government_rows_read_privileges_and_laws() {
+        let text = b"{ database = { 7 = { government = { implemented_privileges = { { object = partial_yield date = 1337.4.1 } } implemented_laws = { distribution_of_power_law = { object = dop_favor_the_nobles date = 1337.4.1 } } } } } }";
+        let tape = Tape::parse(text, 0, text.len()).unwrap();
+        let table = country_government_table(Some(&tape));
+        assert_eq!(table.rows(), 2);
+        let object = table.columns.iter().find(|(name, _)| *name == "object").map(|(_, c)| c).unwrap();
+        match object {
+            Column::Str(values) => assert_eq!(values, &vec![Some("partial_yield".to_string()), Some("dop_favor_the_nobles".to_string())]),
+            _ => panic!("object is not a string column"),
+        }
+    }
 
     #[test]
     fn timed_modifiers_rows_read_list_items() {

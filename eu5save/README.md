@@ -224,6 +224,12 @@ game patch from a few saves spread over the timeline.
 - `locations` carries `market_access`, `market_attraction` (to the current market, value of the last monthly tick),
   `second_best_market_access` (to `second_best_market_id`, the market with the highest access) and `language`
   (dominant language); `markets` carries `language` (the market language). See constructor `docs/market_rulebook.md`.
+- `country_government` (country_id, kind, slot, object, date): one row per implemented privilege (kind `privilege`,
+  slot null; `countries.database.*.government.implemented_privileges[]`) and per implemented law (kind `law`, slot = the
+  law, object = its policy; `implemented_laws.<law>`), with the date each was set. A final table since 2026-12-04 (was
+  raw output only); the constructor's start food reference reads the privileges' and policies' food lines from it.
+- `location_state` carries `winter` (2026-12-04): the location's current winter level (`locations.*.winter`: mild /
+  normal / severe; null without a winter). The level changes month by month, so one save shows one month of it.
 - `pops` (pop_id, location_id, pop_type, size, culture_id, religion_id, estate, status, satisfaction, literacy):
   every pop a location lists; `load_savegame_tables` returns it as `population` with slug and culture key.
 - `languages` (language, power: `language_manager.power`, 0..1 relative to the top language) and `cultures`

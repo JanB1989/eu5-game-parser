@@ -47,6 +47,7 @@ pub fn finish(mut extracted: Extracted, game: &GameData) -> Vec<(&'static str, T
     let country_tariffs = take("country_tariffs");
     let country_variables = take("country_variables");
     let country_advances = take("country_advances");
+    let country_government = take("country_government");
     let country_area_preferences = take("country_area_preferences");
     let game_rules = take("game_rules");
     let constructions = take("constructions");
@@ -130,6 +131,7 @@ pub fn finish(mut extracted: Extracted, game: &GameData) -> Vec<(&'static str, T
         ("country_tariffs", country_tariffs),
         ("country_variables", country_variables),
         ("country_advances", country_advances),
+        ("country_government", country_government),
         ("country_area_preferences", country_area_preferences),
         ("game_rules", game_rules),
         ("constructions", constructions),
