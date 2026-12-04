@@ -122,7 +122,17 @@ game patch from a few saves spread over the timeline.
 - `location_variables` (location_id, name, value): every script variable whose flag starts with `pp_` in a location
   block (`variables`), decoded from the save fixed point (identity / 100000, negatives wrap as unsigned 64 bit). A
   console script that sets `pp_*` location variables before a save thus lands in a table (measuring kits:
-  constructor `tools/markets/pp_mk.txt`, `tools/migration/`).
+  constructor `tools/markets/pp_mk.txt`, `tools/migration/`). A flag variable (`set_variable = name`, `data.type =
+  boolean`, identity 1) reads 1.0 (until 2026-12-04: 0.00001); a variable without `identity` (value 0) is not listed.
+  The same holds for `country_variables`. The dataset keeps the Great Sites rows of it as `great_site_markers`
+  (`pp_site_*`, `pp_hs_*`, `pp_surveyed_*`; `engine.DATASET_TABLE_FILTERS`), not the whole table.
+- `expeditions` (expedition_id, country_id, expedition_type, start, end_date, failed, location_id, leader, running,
+  status, path_length, path_index, waypoints, finds, areas, purse): one row per completed expedition
+  (`countries.database.*.completed_expeditions[]`; expedition_id null, failed false where the save omits it; the save
+  keeps a country's whole history, so every save repeats the earlier rows) and per running one
+  (`expedition_manager.database`, running = true, country_id = owner, location_id = path[path_index], waypoints = count
+  of dynamic_waypoints, finds / areas / purse = the mod's expedition variables pp_exp_finds / pp_exp_areas /
+  pp_exp_purse). Kept in the dataset.
 - `location_war` (location_id, last_controller_change, previous_controller, looted): the location's war state as
   saved (dates as strings, previous controller as country id). `country_ai` carries `war_exhaustion` (`currency_data.war_exhaustion`) and `bankrupt`, the date the current
   or last bankruptcy started (`economy.bankrupt`, null when never bankrupt). Both explain lost building levels:

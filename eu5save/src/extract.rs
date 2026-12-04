@@ -19,7 +19,7 @@ pub const REFERENCE_SECTIONS: [&str; 4] = ["population", "countries", "provinces
 /// Small optional sections (languages and cultures; older saves may lack them).
 pub const LANGUAGE_SECTIONS: [&str; 4] = ["language_manager", "culture_manager", "road_network", "religion_manager"];
 /// Optional sections read for the AI building study (constructions in progress).
-pub const AI_SECTIONS: [&str; 17] = [
+pub const AI_SECTIONS: [&str; 18] = [
     "construction_manager",
     "disease_outbreak_manager",
     "war_manager",
@@ -32,6 +32,7 @@ pub const AI_SECTIONS: [&str; 17] = [
     "subunit_manager",
     "exploration_manager",
     "colony_manager",
+    "expedition_manager",
     "character_db",
     "situation_manager",
     "international_organization_manager",
@@ -204,7 +205,9 @@ struct LocationsOut {
 }
 
 /// Script variables with a `pp_` flag in a location's `variables` block: (flag, identity / 1e5).
-/// The save writes values as unsigned 64-bit fixed point, so negatives wrap around.
+/// The save writes values as unsigned 64-bit fixed point, so negatives wrap around. A flag variable
+/// (`set_variable = name`, `data.type = boolean`) keeps `identity = 1` unscaled and reads as 1.0.
+/// A variable without `identity` (a value of 0) is not listed.
 fn collect_pp_variables(tape: &Tape, node: NodeId, out: &mut Vec<(String, f64)>) {
     if !tape.is_block(node) {
         return;
@@ -212,15 +215,17 @@ fn collect_pp_variables(tape: &Tape, node: NodeId, out: &mut Vec<(String, f64)>)
     let block = Some(node);
     if let Some(flag) = tape.scalar_string(block, b"flag") {
         if flag.starts_with("pp_") {
-            let identity = tape
-                .first_block(block, b"data")
+            let data = tape.first_block(block, b"data");
+            let boolean = tape.scalar_string(data, b"type").as_deref() == Some("boolean");
+            let identity = data
                 .and_then(|d| tape.first(d, b"identity"))
                 .and_then(|id| match tape.nodes[id as usize] {
                     crate::tape::Node::Scalar(span) => tape.text(span).parse::<u64>().ok(),
                     _ => None,
                 });
             if let Some(v) = identity {
-                out.push((flag, (v as i64) as f64 / 100000.0));
+                let value = if boolean { (v as i64) as f64 } else { (v as i64) as f64 / 100000.0 };
+                out.push((flag, value));
             }
         }
         return;
@@ -705,6 +710,131 @@ fn explorations_table(tape: Option<&Tape>) -> Table {
     table.push("location", Column::Int(location));
     table.push("progress", Column::Float(progress));
     table
+}
+
+/// Rows of the `expeditions` table: completed expeditions from the countries section, running ones from
+/// `expedition_manager`. Both sections are parsed at different times, so the rows are collected here.
+#[derive(Default)]
+struct ExpeditionRows {
+    expedition_id: Vec<Option<i64>>,
+    country_id: Vec<Option<i64>>,
+    expedition_type: Vec<Option<String>>,
+    start: Vec<Option<String>>,
+    end_date: Vec<Option<String>>,
+    failed: Vec<Option<bool>>,
+    location_id: Vec<Option<i64>>,
+    leader: Vec<Option<i64>>,
+    running: Vec<Option<bool>>,
+    status: Vec<Option<String>>,
+    path_length: Vec<Option<i64>>,
+    path_index: Vec<Option<i64>>,
+    waypoints: Vec<Option<i64>>,
+    finds: Vec<Option<f64>>,
+    areas: Vec<Option<f64>>,
+    purse: Vec<Option<f64>>,
+}
+
+impl ExpeditionRows {
+    /// `countries.database.*.completed_expeditions[]`: expedition_type, start, end_date, expedition_failed,
+    /// leader, location. `failed` is false where the save omits it.
+    fn completed(&mut self, tape: Option<&Tape>) {
+        let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) else {
+            return;
+        };
+        for entry in tape.entries(database) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let Some(country_id) = key_int(tape, entry.key) else { continue };
+            let Some(list) = tape.first_block(Some(entry.value), b"completed_expeditions") else { continue };
+            for &item in tape.items(list) {
+                if !tape.is_block(item) {
+                    continue;
+                }
+                let d = Some(item);
+                self.expedition_id.push(None);
+                self.country_id.push(Some(country_id));
+                self.expedition_type.push(tape.scalar_string(d, b"expedition_type"));
+                self.start.push(tape.scalar_string(d, b"start"));
+                self.end_date.push(tape.scalar_string(d, b"end_date"));
+                self.failed.push(Some(tape.to_bool(d, b"expedition_failed").unwrap_or(false)));
+                self.location_id.push(tape.to_int(d, b"location"));
+                self.leader.push(tape.to_int(d, b"leader"));
+                self.running.push(Some(false));
+                self.status.push(None);
+                self.path_length.push(None);
+                self.path_index.push(None);
+                self.waypoints.push(None);
+                self.finds.push(None);
+                self.areas.push(None);
+                self.purse.push(None);
+            }
+        }
+    }
+
+    /// `expedition_manager.database.*` (entries `none` are freed slots): owner, expedition_type, start, leader,
+    /// status, path (location ids; location_id = path[path_index], where the expedition is now), the count of
+    /// dynamic_waypoints, and the mod's expedition variables pp_exp_finds, pp_exp_areas, pp_exp_purse.
+    fn running(&mut self, tape: Option<&Tape>) {
+        let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) else {
+            return;
+        };
+        for entry in tape.entries(database) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let d = Some(entry.value);
+            let path: Vec<i64> = tape
+                .first_block(d, b"path")
+                .map(|b| tape.list_scalars(b).filter_map(|v| v.to_int()).collect())
+                .unwrap_or_default();
+            let path_index = tape.to_int(d, b"path_index");
+            let mut vars = Vec::new();
+            if let Some(block) = tape.first_block(d, b"variables") {
+                collect_pp_variables(tape, block, &mut vars);
+            }
+            let var = |name: &str| vars.iter().rev().find(|(flag, _)| flag == name).map(|(_, v)| *v);
+            self.expedition_id.push(key_int(tape, entry.key));
+            self.country_id.push(tape.to_int(d, b"owner"));
+            self.expedition_type.push(tape.scalar_string(d, b"expedition_type"));
+            self.start.push(tape.scalar_string(d, b"start"));
+            self.end_date.push(None);
+            self.failed.push(None);
+            self.location_id.push(
+                path_index.and_then(|i| usize::try_from(i).ok()).and_then(|i| path.get(i).copied()),
+            );
+            self.leader.push(tape.to_int(d, b"leader"));
+            self.running.push(Some(true));
+            self.status.push(tape.scalar_string(d, b"status"));
+            self.path_length.push(Some(path.len() as i64));
+            self.path_index.push(path_index);
+            self.waypoints.push(tape.first_block(d, b"dynamic_waypoints").map(|b| tape.list_scalars(b).count() as i64));
+            self.finds.push(var("pp_exp_finds"));
+            self.areas.push(var("pp_exp_areas"));
+            self.purse.push(var("pp_exp_purse"));
+        }
+    }
+
+    fn into_table(self) -> Table {
+        let mut table = Table::new();
+        table.push("expedition_id", Column::Int(self.expedition_id));
+        table.push("country_id", Column::Int(self.country_id));
+        table.push("expedition_type", Column::Str(self.expedition_type));
+        table.push("start", Column::Str(self.start));
+        table.push("end_date", Column::Str(self.end_date));
+        table.push("failed", Column::Bool(self.failed));
+        table.push("location_id", Column::Int(self.location_id));
+        table.push("leader", Column::Int(self.leader));
+        table.push("running", Column::Bool(self.running));
+        table.push("status", Column::Str(self.status));
+        table.push("path_length", Column::Int(self.path_length));
+        table.push("path_index", Column::Int(self.path_index));
+        table.push("waypoints", Column::Int(self.waypoints));
+        table.push("finds", Column::Float(self.finds));
+        table.push("areas", Column::Float(self.areas));
+        table.push("purse", Column::Float(self.purse));
+        table
+    }
 }
 
 /// `colony_manager.database`: one row per colonial charter. colony_id, country_id, prov (target province key), target
@@ -2650,6 +2780,8 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
     let (country_conquer_desire_locations, country_conquer_desire_targets, country_expansion_targets) =
         country_conquer_desire_tables(countries_tape.as_ref());
     let peace_offers = peace_offers_table(countries_tape.as_ref());
+    let mut expedition_rows = ExpeditionRows::default();
+    expedition_rows.completed(countries_tape.as_ref());
     let mut timed = TimedModifierRows::default();
     if let Some(t) = countries_tape.as_ref() {
         timed_modifiers_rows(t, t.first_block(Some(t.root), b"database"), "country", &mut timed);
@@ -2687,6 +2819,10 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
         true => explorations_table(Some(&parse("exploration_manager")?)),
         false => explorations_table(None),
     };
+    if sections.contains_key("expedition_manager") {
+        expedition_rows.running(Some(&parse("expedition_manager")?));
+    }
+    let expeditions = expedition_rows.into_table();
     let colonies = match sections.contains_key("colony_manager") {
         true => colonies_table(Some(&parse("colony_manager")?)),
         false => colonies_table(None),
@@ -2876,6 +3012,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("subunits", subunits),
             ("explorations", explorations),
             ("colonies", colonies),
+            ("expeditions", expeditions),
             ("explorers", explorers),
             ("locations_raw", located.table),
             ("markets_raw", markets_table),
@@ -2974,6 +3111,47 @@ mod tests {
         assert_eq!(deaths.rows(), 2);
         assert_eq!(locations.rows(), 4); // 1 2 3 of outbreak 9, 7 of outbreak 11
         assert_eq!(disease_tables(None).1.rows(), 0);
+    }
+
+    #[test]
+    fn expedition_rows_completed_and_running() {
+        // field values as in SAVE_SCHEMA.tsv (1.4.9): completed_expeditions per country, expedition_manager.database
+        let countries = b"{ database = { 7 = { completed_expeditions = { { expedition_type = mining_survey_expedition start = 1482.4.4 end_date = 1482.9.20 leader = 114037 location = 1 } { expedition_type = pp_prospecting_expedition start = 1500.1.1 end_date = 1501.2.3 expedition_failed = yes leader = 5 location = 2984 } } } 8 = { gold = 1 } 9 = none } }";
+        let tape = Tape::parse(countries, 0, countries.len()).unwrap();
+        let mut rows = ExpeditionRows::default();
+        rows.completed(Some(&tape));
+        let running = b"{ database = { 3 = none 4 = { expedition_type = pp_coastal_survey_expedition owner = 1825 leader = 83933331 start = 1535.7.28 path = { 1068 1069 1070 } path_index = 1 dynamic_waypoints = { 2984 2985 } days_at_waypoint = 1 status = InPort variables = { data = { { flag = pp_exp_finds data = { type = value identity = 200000 } } { flag = pp_exp_areas data = { type = value identity = 300000 } } { flag = pp_exp_homeward data = { type = boolean identity = 1 } } { flag = clues data = { type = value identity = 400000 } } } } } } }";
+        let tape = Tape::parse(running, 0, running.len()).unwrap();
+        rows.running(Some(&tape));
+        assert_eq!(rows.country_id, vec![Some(7), Some(7), Some(1825)]);
+        assert_eq!(rows.failed, vec![Some(false), Some(true), None]);
+        assert_eq!(rows.running, vec![Some(false), Some(false), Some(true)]);
+        assert_eq!(rows.location_id, vec![Some(1), Some(2984), Some(1069)]);
+        assert_eq!(rows.expedition_id, vec![None, None, Some(4)]);
+        assert_eq!(rows.waypoints[2], Some(2));
+        assert_eq!(rows.finds[2], Some(2.0));
+        assert_eq!(rows.areas[2], Some(3.0));
+        assert_eq!(rows.purse[2], None);
+        assert_eq!(rows.into_table().rows(), 3);
+        let mut empty = ExpeditionRows::default();
+        empty.completed(None);
+        empty.running(None);
+        assert_eq!(empty.into_table().rows(), 0);
+    }
+
+    #[test]
+    fn pp_variables_read_values_and_flags() {
+        let text = b"{ locations = { 5 = { variables = { data = { { flag = pp_site_gems data = { type = value identity = 300000 } } { flag = pp_surveyed_minerals data = { type = boolean identity = 1 } } { flag = pp_site_hidden_land data = { type = value } } { flag = other data = { type = value identity = 100000 } } { flag = pp_neg data = { type = value identity = 18446744073709451616 } } } } } } }";
+        let tape = Tape::parse(text, 0, text.len()).unwrap();
+        let table = location_variables_table(&tape);
+        assert_eq!(table.rows(), 3); // value 0 (no identity) and non-pp_ flags are not listed
+        let mut out = Vec::new();
+        let vars = tape.first_block(tape.first_block(tape.first_block(Some(tape.root), b"locations"), b"5"), b"variables").unwrap();
+        collect_pp_variables(&tape, vars, &mut out);
+        assert_eq!(
+            out,
+            vec![("pp_site_gems".to_string(), 3.0), ("pp_surveyed_minerals".to_string(), 1.0), ("pp_neg".to_string(), -1.0)]
+        );
     }
 
     #[test]

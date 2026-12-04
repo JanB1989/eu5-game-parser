@@ -67,9 +67,14 @@ DATASET_ENGINE_TABLES = (
     "disease_outbreaks",
     "disease_deaths",
     "disease_location_state",
+    "expeditions",
+    "great_site_markers",
 )
 # A dataset table whose engine file has another name: `estates` stays the empty extended table of older snapshots.
-DATASET_TABLE_FILES = {"estate_ledger": "estates"}
+# `great_site_markers` is the Great Sites part of `location_variables` (the whole table is ~0.4 M rows a save).
+DATASET_TABLE_FILES = {"estate_ledger": "estates", "great_site_markers": "location_variables"}
+# Rows a dataset table keeps of its engine file: known and hidden site markers and the surveyed flags.
+DATASET_TABLE_FILTERS = {"great_site_markers": pl.col("name").str.contains(r"^pp_(site_|hs_|surveyed_)")}
 MAX_SAVES_PER_CALL = 40  # keeps the Windows command line well below its 32k character limit
 # Saves the engine parses at once, at most; the memory budget below may run fewer. Past ~8 the gain
 # flattens (memory bandwidth). Override: EU5SAVE_JOBS.
@@ -516,8 +521,13 @@ def assemble_engine_output(
 def engine_extra_tables(out_dir: str | Path) -> dict[str, pl.DataFrame]:
     """The DATASET_ENGINE_TABLES one save's engine output has (older engine builds lack some)."""
     base = Path(out_dir)
-    return {
-        name: pl.read_parquet(base / f"{DATASET_TABLE_FILES.get(name, name)}.parquet")
-        for name in DATASET_ENGINE_TABLES
-        if (base / f"{DATASET_TABLE_FILES.get(name, name)}.parquet").is_file()
-    }
+    tables = {}
+    for name in DATASET_ENGINE_TABLES:
+        path = base / f"{DATASET_TABLE_FILES.get(name, name)}.parquet"
+        if not path.is_file():
+            continue
+        frame = pl.read_parquet(path)
+        if name in DATASET_TABLE_FILTERS and frame.height:
+            frame = frame.filter(DATASET_TABLE_FILTERS[name])
+        tables[name] = frame
+    return tables

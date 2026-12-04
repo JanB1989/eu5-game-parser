@@ -308,6 +308,8 @@ def test_write_savegame_parquet_writes_all_tables(tmp_path: Path) -> None:
         "disease_outbreaks",
         "disease_deaths",
         "disease_location_state",
+        "expeditions",
+        "great_site_markers",
     }
     assert {path.stem for path in output.glob("*.parquet")} == expected
     core_expected = expected - {
@@ -334,6 +336,8 @@ def test_write_savegame_parquet_writes_all_tables(tmp_path: Path) -> None:
         "disease_outbreaks",
         "disease_deaths",
         "disease_location_state",
+        "expeditions",
+        "great_site_markers",
     }
     for name in core_expected:
         assert pl.read_parquet(output / f"{name}.parquet").height >= 1
@@ -606,3 +610,19 @@ def _designation_labour_summary(rows: list[dict]) -> dict[str, dict[str, float]]
         current["goods"] += 1
         current["employed_total"] += row.get("employed_total") or 0.0
     return summary
+
+
+def test_engine_extra_tables_keep_only_great_site_markers(tmp_path: Path) -> None:
+    from eu5gameparser.savegame.engine import engine_extra_tables
+
+    names = ["pp_site_gems", "pp_site_known", "pp_hs_gems_x", "pp_surveyed_minerals", "pp_mk_food", "pp_sites_other"]
+    pl.DataFrame({"location_id": list(range(len(names))), "name": names, "value": [3.0, 1.0, 1.0, 1.0, 5.0, 1.0]}).write_parquet(
+        tmp_path / "location_variables.parquet"
+    )
+    pl.DataFrame({"expedition_type": ["pp_prospecting_expedition"], "running": [False]}).write_parquet(
+        tmp_path / "expeditions.parquet"
+    )
+    tables = engine_extra_tables(tmp_path)
+    assert tables["great_site_markers"]["name"].to_list() == names[:4]
+    assert tables["expeditions"].height == 1
+    assert "location_variables" not in tables
