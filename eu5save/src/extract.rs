@@ -19,12 +19,13 @@ pub const REFERENCE_SECTIONS: [&str; 4] = ["population", "countries", "provinces
 /// Small optional sections (languages and cultures; older saves may lack them).
 pub const LANGUAGE_SECTIONS: [&str; 4] = ["language_manager", "culture_manager", "road_network", "religion_manager"];
 /// Optional sections read for the AI building study (constructions in progress).
-pub const AI_SECTIONS: [&str; 18] = [
+pub const AI_SECTIONS: [&str; 19] = [
     "construction_manager",
     "disease_outbreak_manager",
     "war_manager",
     "estate_manager",
     "disaster_manager",
+    "work_of_art_manager",
     "trade_manager",
     "trade_path_manager",
     "townrights_manager",
@@ -634,6 +635,43 @@ fn disasters_table(tape: Option<&Tape>) -> Table {
     table.push("owner", Column::Int(owner));
     table.push("start", Column::Str(start));
     table.push("status", Column::Str(status));
+    table
+}
+
+/// `work_of_art_manager.database`: one row per work of art, destroyed ones included (`destroyed_date` set).
+/// `owner` (country id) is only written when it differs from the location's owner.
+fn works_of_art_table(tape: Option<&Tape>) -> Table {
+    let (mut id, mut kind, mut location, mut origin, mut owner) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut quality, mut created, mut destroyed, mut key, mut artist) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
+        for entry in tape.entries(database) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let d = Some(entry.value);
+            id.push(key_int(tape, entry.key));
+            kind.push(tape.scalar_string(d, b"type"));
+            location.push(tape.to_int(d, b"location"));
+            origin.push(tape.to_int(d, b"origin"));
+            owner.push(tape.to_int(d, b"owner"));
+            quality.push(tape.to_float(d, b"quality"));
+            created.push(tape.scalar_string(d, b"creation_date"));
+            destroyed.push(tape.scalar_string(d, b"destroyed_date"));
+            key.push(tape.scalar_string(d, b"key"));
+            artist.push(tape.to_int(d, b"artist"));
+        }
+    }
+    let mut table = Table::new();
+    table.push("work_id", Column::Int(id));
+    table.push("type", Column::Str(kind));
+    table.push("location_id", Column::Int(location));
+    table.push("origin_location_id", Column::Int(origin));
+    table.push("owner", Column::Int(owner));
+    table.push("quality", Column::Float(quality));
+    table.push("creation_date", Column::Str(created));
+    table.push("destroyed_date", Column::Str(destroyed));
+    table.push("key", Column::Str(key));
+    table.push("artist", Column::Int(artist));
     table
 }
 
@@ -2799,6 +2837,10 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
         true => disasters_table(Some(&parse("disaster_manager")?)),
         false => disasters_table(None),
     };
+    let works_of_art = match sections.contains_key("work_of_art_manager") {
+        true => works_of_art_table(Some(&parse("work_of_art_manager")?)),
+        false => works_of_art_table(None),
+    };
     let (disease_outbreaks, disease_deaths, disease_outbreak_locations, disease_location_state) = match sections.contains_key("disease_outbreak_manager") {
         true => disease_tables(Some(&parse("disease_outbreak_manager")?)),
         false => disease_tables(None),
@@ -3031,6 +3073,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("location_pop_changes", location_pop_changes),
             ("timed_modifiers", timed_modifiers),
             ("disasters", disasters),
+            ("works_of_art", works_of_art),
             ("disease_outbreaks", disease_outbreaks),
             ("disease_deaths", disease_deaths),
             ("disease_outbreak_locations", disease_outbreak_locations),
