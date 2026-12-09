@@ -69,6 +69,9 @@ DATASET_ENGINE_TABLES = (
     "disease_location_state",
     "expeditions",
     "great_site_markers",
+    "country_government",
+    "works_of_art",
+    "constructions",
 )
 # A dataset table whose engine file has another name: `estates` stays the empty extended table of older snapshots.
 # `great_site_markers` is the Great Sites part of `location_variables` (the whole table is ~0.4 M rows a save).

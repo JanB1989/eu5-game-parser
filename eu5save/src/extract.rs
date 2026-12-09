@@ -2531,6 +2531,8 @@ fn country_budget_table(tape: Option<&Tape>) -> Table {
 
 fn estates_table(tape: Option<&Tape>) -> Table {
     let (mut id, mut country, mut kind, mut gold, mut balance) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    // wealth_impact: the estate's Wealth Impact (income / expense of its ledger), which the goods' wealth_impact_threshold gates read
+    let mut wealth_impact = Vec::new();
     let (mut satisfaction, mut building, mut location, mut road) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (mut building_expense, mut invest_expense, mut taxable_income) = (Vec::new(), Vec::new(), Vec::new());
     // The rest of last month's ledger (last_month.<field>): income by source, taxes paid, pop upkeep.
@@ -2555,6 +2557,7 @@ fn estates_table(tape: Option<&Tape>) -> Table {
             kind.push(tape.scalar_string(d, b"estate_type"));
             gold.push(tape.to_float(d, b"gold"));
             balance.push(tape.to_float(d, b"balance"));
+            wealth_impact.push(tape.to_float(d, b"wealth_impact"));
             satisfaction.push(tape.to_float(d, b"satisfaction"));
             building.push(tape.scalar_string(d, b"building"));
             location.push(tape.to_int(d, b"location"));
@@ -2570,6 +2573,7 @@ fn estates_table(tape: Option<&Tape>) -> Table {
     table.push("estate_type", Column::Str(kind));
     table.push("gold", Column::Float(gold));
     table.push("balance", Column::Float(balance));
+    table.push("wealth_impact", Column::Float(wealth_impact));
     table.push("satisfaction", Column::Float(satisfaction));
     table.push("planned_building", Column::Str(building));
     table.push("planned_location", Column::Int(location));
