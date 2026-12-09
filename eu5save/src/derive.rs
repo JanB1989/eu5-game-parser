@@ -29,6 +29,8 @@ pub fn finish(mut extracted: Extracted, game: &GameData) -> Vec<(&'static str, T
     let location_war = take("location_war");
     let location_state = take("location_state");
     let location_pop_changes = take("location_pop_changes");
+    let migrations = take("migrations");
+    let market_migration_receivers = take("market_migration_receivers");
     let timed_modifiers = take("timed_modifiers");
     let disasters = take("disasters");
     let works_of_art = take("works_of_art");
@@ -114,6 +116,8 @@ pub fn finish(mut extracted: Extracted, game: &GameData) -> Vec<(&'static str, T
         ("location_war", location_war),
         ("location_state", location_state),
         ("location_pop_changes", location_pop_changes),
+        ("migrations", migrations),
+        ("market_migration_receivers", market_migration_receivers),
         ("timed_modifiers", timed_modifiers),
         ("disasters", disasters),
         ("works_of_art", works_of_art),

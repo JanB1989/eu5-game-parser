@@ -452,6 +452,75 @@ fn location_pop_changes_table(tape: &Tape) -> Table {
     table
 }
 
+/// Last month's market migrations (`locations.*.population.last_months_migrations[]`): one row per migrating pop.
+/// location_id (the source location), destination (location id), from_pop, pop_type, culture_id, religion_id,
+/// amount (k people), allow (the room check let it move), keep_nationality.
+fn migrations_table(tape: &Tape) -> Table {
+    let (mut loc, mut dest, mut from_pop, mut pop_type) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut culture, mut religion, mut amount, mut allow, mut keep) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    if let Some(locations) = tape.first_block(Some(tape.root), b"locations") {
+        for entry in tape.entries(locations) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let Some(location_id) = key_int(tape, entry.key) else { continue };
+            let population = tape.first_block(Some(entry.value), b"population");
+            let Some(list) = tape.first_block(population, b"last_months_migrations") else { continue };
+            for &item in tape.items(list) {
+                if !tape.is_block(item) {
+                    continue;
+                }
+                let m = Some(item);
+                loc.push(Some(location_id));
+                dest.push(tape.to_int(m, b"destination"));
+                from_pop.push(tape.to_int(m, b"from_pop"));
+                pop_type.push(tape.scalar_string(m, b"pop_type"));
+                culture.push(tape.to_int(m, b"pop_culture"));
+                religion.push(tape.to_int(m, b"pop_religion"));
+                amount.push(tape.to_float(m, b"amount"));
+                allow.push(Some(tape.to_bool(m, b"allow").unwrap_or(false)));
+                keep.push(Some(tape.to_bool(m, b"keep_nationality").unwrap_or(false)));
+            }
+        }
+    }
+    let mut table = Table::new();
+    table.push("location_id", Column::Int(loc));
+    table.push("destination", Column::Int(dest));
+    table.push("from_pop", Column::Int(from_pop));
+    table.push("pop_type", Column::Str(pop_type));
+    table.push("culture_id", Column::Int(culture));
+    table.push("religion_id", Column::Int(religion));
+    table.push("amount", Column::Float(amount));
+    table.push("allow", Column::Bool(allow));
+    table.push("keep_nationality", Column::Bool(keep));
+    table
+}
+
+/// The market migration receivers (`market_manager.database.*.migration = { location ids }`): locations whose
+/// migration attraction is above their market's average at the last monthly tick. market_id, location_id.
+fn market_migration_receivers_table(tape: &Tape) -> Table {
+    let (mut market, mut loc) = (Vec::new(), Vec::new());
+    if let Some(database) = tape.first_block(Some(tape.root), b"database") {
+        for entry in tape.entries(database) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let Some(id) = key_int(tape, entry.key) else { continue };
+            let Some(list) = tape.first_block(Some(entry.value), b"migration") else { continue };
+            for value in tape.list_scalars(list) {
+                if let Some(location) = value.to_int() {
+                    market.push(Some(id));
+                    loc.push(Some(location));
+                }
+            }
+        }
+    }
+    let mut table = Table::new();
+    table.push("market_id", Column::Int(market));
+    table.push("location_id", Column::Int(loc));
+    table
+}
+
 /// Disease outbreaks (`disease_outbreak_manager`). `disease_outbreaks`: one row per outbreak in `database`
 /// (outbreak_id, disease, origin location, outbreak_date, died_out_date, locations_now, locations_ever,
 /// max_sub_units). `disease_deaths`: `data[].countries[].deaths[]`, one row per disease, country and outbreak
@@ -2958,6 +3027,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
     let location_war = location_war_table(&locations);
     let location_state = location_state_table(&locations);
     let location_pop_changes = location_pop_changes_table(&locations);
+    let migrations = migrations_table(&locations);
     timed_modifiers_rows(&locations, locations.first_block(Some(locations.root), b"locations"), "location", &mut timed);
     let timed_modifiers = timed.into_table();
     let pops_rows = pops_table(&locations, &pops);
@@ -2965,6 +3035,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
     let roads = roads_table(body, &sections)?;
     let religions = religions_table(body, &sections)?;
     let (markets_table, goods_table) = markets_tables(&markets, &slugs);
+    let market_migration_receivers = market_migration_receivers_table(&markets);
     let merchants = merchants_table(&markets);
     let buildings_table = buildings_table(&buildings, &slugs, &located.market_by_location);
     let building_method_inputs = building_method_inputs_table(&buildings);
@@ -3075,6 +3146,8 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("location_war", location_war),
             ("location_state", location_state),
             ("location_pop_changes", location_pop_changes),
+            ("migrations", migrations),
+            ("market_migration_receivers", market_migration_receivers),
             ("timed_modifiers", timed_modifiers),
             ("disasters", disasters),
             ("works_of_art", works_of_art),
@@ -3229,6 +3302,17 @@ mod tests {
             out,
             vec![("pp_site_gems".to_string(), 3.0), ("pp_surveyed_minerals".to_string(), 1.0), ("pp_neg".to_string(), -1.0)]
         );
+    }
+
+    #[test]
+    fn migrations_rows_per_migrating_pop() {
+        let text = b"{ locations = { 7 = { population = { last_months_migrations = { { from_pop = 11 destination = 36 pop_type = nobles pop_culture = 5 pop_religion = 15 amount = 0.001 allow = yes } { from_pop = 12 destination = 36 pop_type = peasants pop_culture = 5 pop_religion = 15 amount = 0.25 } } } } 8 = { owner = 3 } } }";
+        let tape = Tape::parse(text, 0, text.len()).unwrap();
+        let table = migrations_table(&tape);
+        assert_eq!(table.rows(), 2);
+        let text = b"{ database = { 4 = { center = 9 migration = { 845 846 } } 5 = { center = 1 } } }";
+        let tape = Tape::parse(text, 0, text.len()).unwrap();
+        assert_eq!(market_migration_receivers_table(&tape).rows(), 2);
     }
 
     #[test]

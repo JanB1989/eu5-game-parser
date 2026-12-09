@@ -51,7 +51,8 @@ ENGINE_TABLES = (
 # merchant capacity per market and country, the country economy (income, expense, sliders, war exhaustion) and the
 # institution spread per location, the town rights (one row per granted right), the industry promotions and the province
 # food pools (stock, capacity, monthly change, structural change, base consumption, growth terms) and the advances
-# every country has researched (country_advances: one row per country and advance).
+# every country has researched (country_advances: one row per country and advance), last month's market migrations
+# (migrations: one row per migrating pop, source, destination, type, amount) and the markets' receiver lists.
 DATASET_ENGINE_TABLES = (
     "trades",
     "merchants",
@@ -72,6 +73,8 @@ DATASET_ENGINE_TABLES = (
     "country_government",
     "works_of_art",
     "constructions",
+    "migrations",
+    "market_migration_receivers",
 )
 # A dataset table whose engine file has another name: `estates` stays the empty extended table of older snapshots.
 # `great_site_markers` is the Great Sites part of `location_variables` (the whole table is ~0.4 M rows a save).
