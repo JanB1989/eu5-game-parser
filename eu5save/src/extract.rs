@@ -19,8 +19,9 @@ pub const REFERENCE_SECTIONS: [&str; 4] = ["population", "countries", "provinces
 /// Small optional sections (languages and cultures; older saves may lack them).
 pub const LANGUAGE_SECTIONS: [&str; 4] = ["language_manager", "culture_manager", "road_network", "religion_manager"];
 /// Optional sections read for the AI building study (constructions in progress).
-pub const AI_SECTIONS: [&str; 19] = [
+pub const AI_SECTIONS: [&str; 20] = [
     "construction_manager",
+    "cabinet_manager",
     "disease_outbreak_manager",
     "war_manager",
     "estate_manager",
@@ -704,6 +705,60 @@ fn disasters_table(tape: Option<&Tape>) -> Table {
     table.push("owner", Column::Int(owner));
     table.push("start", Column::Str(start));
     table.push("status", Column::Str(status));
+    table
+}
+
+/// `cabinet_manager.database`: one row per cabinet seat and named target (a seat without targets gives one row with
+/// empty target columns). cabinet_id, country_id (params.actor), character, action (implemented_government_action.object),
+/// action_date, flag, target_type (prov, loc, ...), target_id (target.identity), target_location (target.location).
+fn cabinet_actions_table(tape: Option<&Tape>) -> Table {
+    let (mut id, mut country, mut character, mut action, mut date) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut flag, mut ttype, mut tid, mut tloc) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
+        for entry in tape.entries(database) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let d = Some(entry.value);
+            let act = tape.first_block(d, b"implemented_government_action");
+            let params = tape.first_block(d, b"params");
+            let mut targets: Vec<(Option<String>, Option<String>, Option<i64>, Option<i64>)> = Vec::new();
+            if let Some(list) = tape.first_block(params, b"named_targets") {
+                for &item in tape.items(list) {
+                    if !tape.is_block(item) {
+                        continue;
+                    }
+                    let target = tape.first_block(Some(item), b"target");
+                    targets.push((tape.scalar_string(Some(item), b"flag"), tape.scalar_string(target, b"type"),
+                                  tape.to_int(target, b"identity"), tape.to_int(target, b"location")));
+                }
+            }
+            if targets.is_empty() {
+                targets.push((None, None, None, None));
+            }
+            for (f, ty, ident, loc) in targets {
+                id.push(key_int(tape, entry.key));
+                country.push(tape.to_int(params, b"actor"));
+                character.push(tape.to_int(d, b"character"));
+                action.push(tape.scalar_string(act, b"object"));
+                date.push(tape.scalar_string(act, b"date"));
+                flag.push(f);
+                ttype.push(ty);
+                tid.push(ident);
+                tloc.push(loc);
+            }
+        }
+    }
+    let mut table = Table::new();
+    table.push("cabinet_id", Column::Int(id));
+    table.push("country_id", Column::Int(country));
+    table.push("character", Column::Int(character));
+    table.push("action", Column::Str(action));
+    table.push("action_date", Column::Str(date));
+    table.push("flag", Column::Str(flag));
+    table.push("target_type", Column::Str(ttype));
+    table.push("target_id", Column::Int(tid));
+    table.push("target_location", Column::Int(tloc));
     table
 }
 
@@ -2951,6 +3006,10 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
         true => disasters_table(Some(&parse("disaster_manager")?)),
         false => disasters_table(None),
     };
+    let cabinet_actions = match sections.contains_key("cabinet_manager") {
+        true => cabinet_actions_table(Some(&parse("cabinet_manager")?)),
+        false => cabinet_actions_table(None),
+    };
     let works_of_art = match sections.contains_key("work_of_art_manager") {
         true => works_of_art_table(Some(&parse("work_of_art_manager")?)),
         false => works_of_art_table(None),
@@ -3196,6 +3255,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("timed_modifiers", timed_modifiers),
             ("disasters", disasters),
             ("works_of_art", works_of_art),
+            ("cabinet_actions", cabinet_actions),
             ("disease_outbreaks", disease_outbreaks),
             ("disease_deaths", disease_deaths),
             ("disease_outbreak_locations", disease_outbreak_locations),

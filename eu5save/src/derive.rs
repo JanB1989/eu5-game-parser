@@ -34,6 +34,7 @@ pub fn finish(mut extracted: Extracted, game: &GameData) -> Vec<(&'static str, T
     let timed_modifiers = take("timed_modifiers");
     let disasters = take("disasters");
     let works_of_art = take("works_of_art");
+    let cabinet_actions = take("cabinet_actions");
     let disease_outbreaks = take("disease_outbreaks");
     let disease_deaths = take("disease_deaths");
     let disease_outbreak_locations = take("disease_outbreak_locations");
@@ -123,6 +124,7 @@ pub fn finish(mut extracted: Extracted, game: &GameData) -> Vec<(&'static str, T
         ("timed_modifiers", timed_modifiers),
         ("disasters", disasters),
         ("works_of_art", works_of_art),
+        ("cabinet_actions", cabinet_actions),
         ("disease_outbreaks", disease_outbreaks),
         ("disease_deaths", disease_deaths),
         ("disease_outbreak_locations", disease_outbreak_locations),
