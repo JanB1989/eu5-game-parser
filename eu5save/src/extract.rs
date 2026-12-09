@@ -1023,6 +1023,47 @@ fn explorers_table(tape: Option<&Tape>) -> Table {
     table
 }
 
+/// `character_db.database`: living artists. character_id, country_id, artist (kind), skill, work (the type in
+/// progress, null when idle), progress (0..1), quality (planned quality of the work in progress), birth_date.
+fn artists_table(tape: Option<&Tape>) -> Table {
+    let (mut id, mut country, mut kind, mut skill) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut work, mut progress, mut quality, mut birth) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
+        for entry in tape.entries(database) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let d = Some(entry.value);
+            if tape.first_block(d, b"death_data").is_some() {
+                continue;
+            }
+            let a = tape.scalar_string(d, b"artist");
+            if a.is_none() {
+                continue;
+            }
+            let data = tape.first_block(d, b"artist_data");
+            id.push(key_int(tape, entry.key));
+            country.push(tape.to_int(d, b"country"));
+            kind.push(a);
+            skill.push(tape.to_float(data, b"artist_skill"));
+            work.push(tape.scalar_string(data, b"work_of_art"));
+            progress.push(tape.to_float(data, b"art_progress"));
+            quality.push(tape.to_float(data, b"art_quality"));
+            birth.push(tape.scalar_string(d, b"birth_date"));
+        }
+    }
+    let mut table = Table::new();
+    table.push("character_id", Column::Int(id));
+    table.push("country_id", Column::Int(country));
+    table.push("artist", Column::Str(kind));
+    table.push("skill", Column::Float(skill));
+    table.push("work", Column::Str(work));
+    table.push("progress", Column::Float(progress));
+    table.push("quality", Column::Float(quality));
+    table.push("birth_date", Column::Str(birth));
+    table
+}
+
 /// `subunit_manager.database`: one row per regiment or ship. subunit_id, owner, controller, unit (the army or fleet
 /// it serves in), type (unit_types key), strength (0..1; the save leaves it out at full strength, so missing = 1),
 /// morale, experience, home (location the subunit was raised in), levy (it lists the pops it was raised from: a
@@ -2946,10 +2987,13 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
         true => colonies_table(Some(&parse("colony_manager")?)),
         false => colonies_table(None),
     };
-    let explorers = match sections.contains_key("character_db") {
-        true => explorers_table(Some(&parse("character_db")?)),
-        false => explorers_table(None),
+    let character_tape = match sections.contains_key("character_db") {
+        true => Some(parse("character_db")?),
+        false => None,
     };
+    let explorers = explorers_table(character_tape.as_ref());
+    let artists = artists_table(character_tape.as_ref());
+    drop(character_tape);
     let io_special_status = match sections.contains_key("international_organization_manager") {
         true => io_special_status_table(Some(&parse("international_organization_manager")?)),
         false => io_special_status_table(None),
@@ -3135,6 +3179,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("colonies", colonies),
             ("expeditions", expeditions),
             ("explorers", explorers),
+            ("artists", artists),
             ("locations_raw", located.table),
             ("markets_raw", markets_table),
             ("market_goods_raw", goods_table),
