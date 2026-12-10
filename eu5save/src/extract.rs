@@ -2641,8 +2641,11 @@ fn wars_table(tape: Option<&Tape>) -> Table {
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (mut previous, mut end) = (Vec::new(), Vec::new());
     let mut losses: Vec<Vec<Option<f64>>> = vec![Vec::new(); 12];
-    const GOALS: [&str; 9] = ["take_province", "superiority", "independence", "revolt", "dependency", "destroy_army",
-        "opinion_improvement", "scripted_mutual", "scripted_oneway"];
+    // The war goal is the block named by its kind that carries `type` (the war goal) and `casus_belli`. Other blocks in a
+    // war entry (opinion_improvement, dependency, scripted_*) are diplomatic relations, not war goals.
+    const GOALS: [&str; 10] = ["take_province", "take_capital", "take_border", "take_country", "superiority",
+        "naval_superiority", "independence", "destroy_army", "defend_capital", "enforce_military_access"];
+    let (mut goal_type, mut cb, mut revolt, mut civil) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
         for entry in tape.entries(database) {
             if !tape.is_block(entry.value) {
@@ -2650,15 +2653,20 @@ fn wars_table(tape: Option<&Tape>) -> Table {
             }
             let Some(war_id) = key_int(tape, entry.key) else { continue };
             let d = Some(entry.value);
-            let mut g = None;
-            let mut gt = None;
+            let (mut g, mut gt, mut ty, mut c) = (None, None, None, None);
             for name in GOALS {
-                if let Some(n) = tape.first(entry.value, name.as_bytes()) {
+                if let Some(n) = tape.first(entry.value, name.as_bytes()).filter(|n| tape.is_block(*n)) {
                     g = Some(name.to_string());
                     gt = Some(block_text(tape, n, 0));
+                    ty = tape.scalar_string(Some(n), b"type");
+                    c = tape.scalar_string(Some(n), b"casus_belli");
                     break;
                 }
             }
+            goal_type.push(ty);
+            cb.push(c);
+            revolt.push(Some(tape.to_bool(d, b"revolt").unwrap_or(false)));
+            civil.push(Some(tape.to_bool(d, b"has_civil_war").unwrap_or(false)));
             war.push(Some(war_id));
             attacker.push(tape.to_int(d, b"original_attacker"));
             target.push(tape.to_int(d, b"original_attacker_target"));
@@ -2681,6 +2689,10 @@ fn wars_table(tape: Option<&Tape>) -> Table {
     table.push("start_date", Column::Str(start));
     table.push("goal", Column::Str(goal));
     table.push("goal_text", Column::Str(goal_text));
+    table.push("goal_type", Column::Str(goal_type));
+    table.push("casus_belli", Column::Str(cb));
+    table.push("revolt", Column::Bool(revolt));
+    table.push("civil_war", Column::Bool(civil));
     table.push("previous", Column::Bool(previous));
     table.push("end_date", Column::Str(end));
     const LOSS: [&str; 6] = ["battle", "attrition", "captured", "ships_lost", "levy_pop_losses", "siege_pop_losses"];
