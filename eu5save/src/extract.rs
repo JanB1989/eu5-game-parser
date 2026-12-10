@@ -2608,10 +2608,39 @@ fn rebels_tables(tape: Option<&Tape>) -> (Table, Table) {
     (table, pops)
 }
 
-/// One row per war (war_manager.database): attacker, target, start, war goal kind and its targets.
+/// One row per war (war_manager.database): attacker, target, start, war goal kind and its targets; `previous` (the war
+/// has ended and the save still keeps it) and its `end_date`; per side the losses so far: army men lost in battle, to
+/// attrition and captured (summed over the army unit categories), ships lost (sunk or captured), people of levy pops
+/// lost (`*_levy_pop_losses`, k) and civilians killed in sieges (`*_siege_pop_losses`, k).
+fn war_side_losses(tape: &Tape, war: NodeId, side: &str) -> [Option<f64>; 6] {
+    let losses = tape.first_block(Some(war), format!("{side}_losses").as_bytes()).and_then(|b| tape.first_block(Some(b), b"losses"));
+    let (mut battle, mut attrition, mut capture, mut ships) = (0.0, 0.0, 0.0, 0.0);
+    if let Some(losses) = losses {
+        for entry in tape.entries(losses) {
+            let key = tape.text(entry.key);
+            let d = Some(entry.value);
+            let (b, a, c) = (tape.to_float(d, b"Battle").unwrap_or(0.0), tape.to_float(d, b"Attrition").unwrap_or(0.0),
+                             tape.to_float(d, b"Capture").unwrap_or(0.0));
+            if key.starts_with("army_") {
+                battle += b;
+                attrition += a;
+                capture += c;
+            } else if key.starts_with("navy_") {
+                ships += b + a + c;
+            }
+        }
+    }
+    let d = Some(war);
+    [Some(battle), Some(attrition), Some(capture), Some(ships),
+     Some(tape.to_float(d, format!("{side}_levy_pop_losses").as_bytes()).unwrap_or(0.0)),
+     Some(tape.to_float(d, format!("{side}_siege_pop_losses").as_bytes()).unwrap_or(0.0))]
+}
+
 fn wars_table(tape: Option<&Tape>) -> Table {
     let (mut war, mut attacker, mut target, mut start, mut goal, mut goal_text) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut previous, mut end) = (Vec::new(), Vec::new());
+    let mut losses: Vec<Vec<Option<f64>>> = vec![Vec::new(); 12];
     const GOALS: [&str; 9] = ["take_province", "superiority", "independence", "revolt", "dependency", "destroy_army",
         "opinion_improvement", "scripted_mutual", "scripted_oneway"];
     if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
@@ -2636,6 +2665,13 @@ fn wars_table(tape: Option<&Tape>) -> Table {
             start.push(tape.scalar_string(d, b"start_date"));
             goal.push(g);
             goal_text.push(gt);
+            previous.push(Some(tape.to_bool(d, b"previous").unwrap_or(false)));
+            end.push(tape.scalar_string(d, b"end_date"));
+            for (k, side) in ["attacker", "defender"].iter().enumerate() {
+                for (j, value) in war_side_losses(tape, entry.value, side).into_iter().enumerate() {
+                    losses[6 * k + j].push(value);
+                }
+            }
         }
     }
     let mut table = Table::new();
@@ -2645,6 +2681,13 @@ fn wars_table(tape: Option<&Tape>) -> Table {
     table.push("start_date", Column::Str(start));
     table.push("goal", Column::Str(goal));
     table.push("goal_text", Column::Str(goal_text));
+    table.push("previous", Column::Bool(previous));
+    table.push("end_date", Column::Str(end));
+    const LOSS: [&str; 6] = ["battle", "attrition", "captured", "ships_lost", "levy_pop_losses", "siege_pop_losses"];
+    for (k, values) in losses.into_iter().enumerate() {
+        let side = if k < 6 { "attacker" } else { "defender" };
+        table.push(&format!("{side}_{}", LOSS[k % 6]), Column::Float(values));
+    }
     table
 }
 
