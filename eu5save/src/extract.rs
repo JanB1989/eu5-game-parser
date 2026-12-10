@@ -453,6 +453,38 @@ fn location_pop_changes_table(tape: &Tape) -> Table {
     table
 }
 
+/// Levies per location and pop type (`population.pop_stats.<pop type>.levies`, k men): one row per location and pop
+/// type with levies above 0.
+fn location_levies_table(tape: &Tape) -> Table {
+    let (mut loc, mut pop_type, mut amount) = (Vec::new(), Vec::new(), Vec::new());
+    if let Some(locations) = tape.first_block(Some(tape.root), b"locations") {
+        for entry in tape.entries(locations) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let Some(location_id) = key_int(tape, entry.key) else { continue };
+            let population = tape.first_block(Some(entry.value), b"population");
+            let Some(pop_stats) = tape.first_block(population, b"pop_stats") else { continue };
+            for stat in tape.entries(pop_stats) {
+                if !tape.is_block(stat.value) {
+                    continue;
+                }
+                let Some(value) = tape.to_float(Some(stat.value), b"levies") else { continue };
+                if value > 0.0 {
+                    loc.push(Some(location_id));
+                    pop_type.push(Some(tape.text(stat.key).into_owned()));
+                    amount.push(Some(value));
+                }
+            }
+        }
+    }
+    let mut table = Table::new();
+    table.push("location_id", Column::Int(loc));
+    table.push("pop_type", Column::Str(pop_type));
+    table.push("levies", Column::Float(amount));
+    table
+}
+
 /// Last month's market migrations (`locations.*.population.last_months_migrations[]`): one row per migrating pop.
 /// location_id (the source location), destination (location id), from_pop, pop_type, culture_id, religion_id,
 /// amount (k people), allow (the room check let it move), keep_nationality.
@@ -3185,6 +3217,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
     let location_war = location_war_table(&locations);
     let location_state = location_state_table(&locations);
     let location_pop_changes = location_pop_changes_table(&locations);
+    let location_levies = location_levies_table(&locations);
     let migrations = migrations_table(&locations);
     timed_modifiers_rows(&locations, locations.first_block(Some(locations.root), b"locations"), "location", &mut timed);
     let timed_modifiers = timed.into_table();
@@ -3305,6 +3338,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("location_war", location_war),
             ("location_state", location_state),
             ("location_pop_changes", location_pop_changes),
+            ("location_levies", location_levies),
             ("migrations", migrations),
             ("market_migration_receivers", market_migration_receivers),
             ("timed_modifiers", timed_modifiers),
