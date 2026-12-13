@@ -313,6 +313,11 @@ def test_write_savegame_parquet_writes_all_tables(tmp_path: Path) -> None:
         "country_government",
         "works_of_art",
         "constructions",
+        "migrations",
+        "market_migration_receivers",
+        "wars",
+        "game_rules",
+        "estate_copay_counters",
     }
     assert {path.stem for path in output.glob("*.parquet")} == expected
     core_expected = expected - {
@@ -344,6 +349,11 @@ def test_write_savegame_parquet_writes_all_tables(tmp_path: Path) -> None:
         "country_government",
         "works_of_art",
         "constructions",
+        "migrations",
+        "market_migration_receivers",
+        "wars",
+        "game_rules",
+        "estate_copay_counters",
     }
     for name in core_expected:
         assert pl.read_parquet(output / f"{name}.parquet").height >= 1
@@ -632,3 +642,15 @@ def test_engine_extra_tables_keep_only_great_site_markers(tmp_path: Path) -> Non
     assert tables["great_site_markers"]["name"].to_list() == names[:4]
     assert tables["expeditions"].height == 1
     assert "location_variables" not in tables
+
+
+def test_engine_extra_tables_keep_only_the_copay_counters(tmp_path: Path) -> None:
+    from eu5gameparser.savegame.engine import engine_extra_tables
+
+    names = ["pp_cp_paid_nobles", "pp_cp_orders_nobles", "pp_cplan_budget", "pp_site_open_gems"]
+    pl.DataFrame({"country_id": [1, 1, 1, 2], "name": names, "value": [120.0, 4.0, 50.0, 1.0]}).write_parquet(
+        tmp_path / "country_variables.parquet"
+    )
+    tables = engine_extra_tables(tmp_path)
+    assert tables["estate_copay_counters"]["name"].to_list() == names[:2]
+    assert "country_variables" not in tables

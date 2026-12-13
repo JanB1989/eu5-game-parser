@@ -78,12 +78,23 @@ DATASET_ENGINE_TABLES = (
     "market_migration_receivers",
     "wars",
     "game_rules",
+    "estate_copay_counters",
 )
 # A dataset table whose engine file has another name: `estates` stays the empty extended table of older snapshots.
 # `great_site_markers` is the Great Sites part of `location_variables` (the whole table is ~0.4 M rows a save).
-DATASET_TABLE_FILES = {"estate_ledger": "estates", "great_site_markers": "location_variables"}
-# Rows a dataset table keeps of its engine file: known and hidden site markers and the surveyed flags.
-DATASET_TABLE_FILTERS = {"great_site_markers": pl.col("name").str.contains(r"^pp_(site_|hs_|surveyed_)")}
+# `estate_copay_counters` is the estate co-payment part of `country_variables`: what each estate has paid towards the
+# crown's buildings so far and on how many orders (`pp_cp_paid_<estate>`, `pp_cp_orders_<estate>`).
+DATASET_TABLE_FILES = {
+    "estate_ledger": "estates",
+    "great_site_markers": "location_variables",
+    "estate_copay_counters": "country_variables",
+}
+# Rows a dataset table keeps of its engine file: known and hidden site markers and the surveyed flags; the
+# co-payment counters.
+DATASET_TABLE_FILTERS = {
+    "great_site_markers": pl.col("name").str.contains(r"^pp_(site_|hs_|surveyed_)"),
+    "estate_copay_counters": pl.col("name").str.starts_with("pp_cp_"),
+}
 MAX_SAVES_PER_CALL = 40  # keeps the Windows command line well below its 32k character limit
 # Saves the engine parses at once, at most; the memory budget below may run fewer. Past ~8 the gain
 # flattens (memory bandwidth). Override: EU5SAVE_JOBS.
