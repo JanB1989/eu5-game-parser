@@ -29,6 +29,9 @@ from eu5gameparser.savegame.exporter import (
 )
 
 AUTOSAVE_RE = re.compile(r"^autosave_([a-f0-9-]+)(?:_\d+)?\.eu5$", re.IGNORECASE)
+# Saves a headless run writes at fixed dates (pdx-game, `-handsoff_save_at_dates`): one run per folder
+# (`<run>/save games/scheduled_save_<pc>_<yyyy>_<mm>_<dd>.eu5`); the run id is the save's own playthrough id.
+SCHEDULED_SAVE_RE = re.compile(r"^scheduled_save_.+_\d{4}_\d{2}_\d{2}\.eu5$", re.IGNORECASE)
 PARTIAL_HASH_BYTES = 64 * 1024
 MANIFEST_VERSION = 1
 STAGING_MAX_AGE_SECONDS = 60 * 60
@@ -198,6 +201,8 @@ def playthrough_id_from_path(path: str | Path) -> str:
     match = AUTOSAVE_RE.match(save_path.name)
     if match:
         return _safe_id(match.group(1))
+    if SCHEDULED_SAVE_RE.match(save_path.name):
+        return _safe_id(save_path.parent.parent.name)
     return _safe_id(save_path.stem)
 
 
@@ -640,7 +645,9 @@ def _store_snapshot(
 ) -> dict[str, Any]:
     metadata = tables.save_metadata.to_dicts()[0] if not tables.save_metadata.is_empty() else {}
     year, month, day = parse_ingame_date(metadata.get("date"))
-    playthrough_id = _line_playthrough_id(dataset, save, _date_sort(year, month, day), before.mtime_ns)
+    playthrough_id = _line_playthrough_id(
+        dataset, save, _date_sort(year, month, day), before.mtime_ns, save_playthrough_id=metadata.get("playthrough_id")
+    )
     snapshot_id = _snapshot_id(before, quick_hash, year=year, month=month, day=day)
     row_counts: dict[str, int] = {}
     for table_name, table in tables.as_dict().items():
@@ -689,7 +696,12 @@ def _store_snapshot(
 
 
 def _line_playthrough_id(
-    dataset: SavegameDataset, save: Path, date_sort: int | None, mtime_ns: int
+    dataset: SavegameDataset,
+    save: Path,
+    date_sort: int | None,
+    mtime_ns: int,
+    *,
+    save_playthrough_id: str | None = None,
 ) -> str:
     """The playthrough line an autosave continues.
 
@@ -698,6 +710,8 @@ def _line_playthrough_id(
     than the newest save written before it (by file time) starts a branch `<id>_r<branch date>`, which gets copies
     of the parent line's snapshots up to the branch point so its run reads from game start."""
     base = playthrough_id_from_path(save)
+    if save_playthrough_id and SCHEDULED_SAVE_RE.match(save.name):
+        base = _safe_id(save_playthrough_id)
     if date_sort is None or not AUTOSAVE_RE.match(Path(save).name):
         return base
     manifest = dataset.read_manifest()

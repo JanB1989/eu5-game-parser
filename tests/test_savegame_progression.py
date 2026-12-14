@@ -1076,3 +1076,11 @@ market_manager={{ database={{ 1={{ center=1 food=10 max=20 goods={{ masonry={{ s
 building_manager={{ database={{ 1={{ type=mason level=1 employed=1 location=1 owner=1 stone_bricks={{}} }} }} }}
 {population_section}
 """
+
+
+def test_scheduled_saves_of_a_headless_run_are_one_playthrough() -> None:
+    folder = Path("/x/eu5_headless/pp-20261214-2222-s724051/save games")
+    first = playthrough_id_from_path(folder / "scheduled_save_DESKTOP-HQNKRSB_1342_04_01.eu5")
+    later = playthrough_id_from_path(folder / "scheduled_save_DESKTOP-HQNKRSB_1597_04_01.eu5")
+    assert first == later
+    assert "1342" not in first
