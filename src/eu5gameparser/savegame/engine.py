@@ -50,7 +50,8 @@ ENGINE_TABLES = (
 # Engine-only tables the dataset stores per snapshot as they are: trade routes (from/to market, good, amount),
 # merchant capacity per market and country, the country economy (income, expense, sliders, war exhaustion) and the
 # institution spread per location, the town rights (one row per granted right), the industry promotions and the province
-# food pools (stock, capacity, monthly change, structural change, base consumption, growth terms) and the advances
+# food pools (stock, capacity, monthly change, structural change, base consumption, growth terms, the mod Tavern's
+# 36-month food balance average pp_tav_bal_avg) and the advances
 # every country has researched (country_advances: one row per country and advance), last month's market migrations
 # (migrations: one row per migrating pop, source, destination, type, amount) and the markets' receiver lists, the wars
 # the save keeps (running and recently ended, with each side's losses so far) and the game rules of the run.

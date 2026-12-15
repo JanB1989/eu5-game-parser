@@ -1799,6 +1799,36 @@ fn country_variables_table(tape: Option<&Tape>) -> Table {
     table
 }
 
+/// `provinces.database.*.variables`: every `pp_*` script variable of a province as (province id, flag, value as saved
+/// / 100000; a variable at 0 has no value in the save and is not listed). The Tavern keeps the province's food balance
+/// averaged over 36 months in `pp_tav_bal_avg` (also the `pp_tav_bal_avg` column of `province_food`).
+fn province_variable_rows(tape: Option<&Tape>) -> Vec<(i64, String, f64)> {
+    let mut out = Vec::new();
+    if let Some((tape, database)) = tape.and_then(|t| t.first_block(Some(t.root), b"database").map(|d| (t, d))) {
+        for entry in tape.entries(database) {
+            if !tape.is_block(entry.value) {
+                continue;
+            }
+            let Some(province_id) = key_int(tape, entry.key) else { continue };
+            let Some(vars) = tape.first_block(Some(entry.value), b"variables") else { continue };
+            let mut found = Vec::new();
+            collect_pp_variables(tape, vars, &mut found);
+            for (flag, v) in found {
+                out.push((province_id, flag, v));
+            }
+        }
+    }
+    out
+}
+
+fn province_variables_table(rows: &[(i64, String, f64)]) -> Table {
+    let mut table = Table::new();
+    table.push("province_id", Column::Int(rows.iter().map(|r| Some(r.0)).collect()));
+    table.push("name", Column::Str(rows.iter().map(|r| Some(r.1.clone())).collect()));
+    table.push("value", Column::Float(rows.iter().map(|r| Some(r.2)).collect()));
+    table
+}
+
 /// `countries.database.*.government`: one row per implemented privilege (`implemented_privileges[]`, slot null) and
 /// per implemented law (`implemented_laws.<law>`, slot = law key): object (privilege / policy) and the date it was
 /// set. Kept in the final tables since 2026-12-04 (the start food model reads the privileges and law policies).
@@ -3085,10 +3115,13 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
         timed_modifiers_rows(t, t.first_block(Some(t.root), b"database"), "country", &mut timed);
     }
     drop(countries_tape);
-    if sections.contains_key("provinces") {
+    let province_vars = if sections.contains_key("provinces") {
         let t = parse("provinces")?;
         timed_modifiers_rows(&t, t.first_block(Some(t.root), b"database"), "province", &mut timed);
-    }
+        province_variable_rows(Some(&t))
+    } else {
+        Vec::new()
+    };
     let disasters = match sections.contains_key("disaster_manager") {
         true => disasters_table(Some(&parse("disaster_manager")?)),
         false => disasters_table(None),
@@ -3284,6 +3317,11 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
     province_food_table.push("food_growth_modifier", Column::Float(province_food.iter().map(|p| p.food_growth_modifier).collect()));
     province_food_table.push("food_storage_growth_term", Column::Float(province_food.iter().map(|p| p.food_storage_growth_term).collect()));
     province_food_table.push("food_surplus_growth_term", Column::Float(province_food.iter().map(|p| p.food_surplus_growth_term).collect()));
+    // the Tavern's 36-month running average of the province's food balance (province variable; null without it, so
+    // saves from before it and provinces it has not reached yet read null)
+    let tav_bal_avg: HashMap<i64, f64> = province_vars.iter().filter(|r| r.1 == "pp_tav_bal_avg").map(|r| (r.0, r.2)).collect();
+    province_food_table.push("pp_tav_bal_avg", Column::Float(province_food.iter().map(|p| tav_bal_avg.get(&p.id).copied()).collect()));
+    let province_variables = province_variables_table(&province_vars);
     timings.push(("tables", clock.elapsed().as_secs_f64()));
 
     Ok(Extracted {
@@ -3294,6 +3332,7 @@ pub fn extract(body: &[u8], patterns: &Patterns) -> Result<Extracted> {
             ("subjects_raw", subjects_table),
             ("provinces_raw", provinces_table),
             ("province_food", province_food_table),
+            ("province_variables", province_variables),
             ("building_candidates", building_candidates),
             ("country_ai", country_ai),
             ("country_budget", country_budget),
@@ -3496,6 +3535,16 @@ mod tests {
             out,
             vec![("pp_site_gems".to_string(), 3.0), ("pp_surveyed_minerals".to_string(), 1.0), ("pp_neg".to_string(), -1.0)]
         );
+    }
+
+    #[test]
+    fn province_variables_read_per_province() {
+        let text = b"{ database = { 3 = { variables = { data = { { flag = pp_tav_bal_avg data = { type = value identity = 18446744073708551616 } } { flag = pp_stored_food_months data = { type = value identity = 11826236 } } { flag = other data = { type = value identity = 100000 } } } } } 4 = { owner = 1 } 5 = none } }";
+        let tape = Tape::parse(text, 0, text.len()).unwrap();
+        let rows = province_variable_rows(Some(&tape));
+        assert_eq!(rows, vec![(3, "pp_tav_bal_avg".to_string(), -10.0), (3, "pp_stored_food_months".to_string(), 118.26236)]);
+        assert_eq!(province_variables_table(&rows).rows(), 2);
+        assert!(province_variable_rows(None).is_empty());
     }
 
     #[test]

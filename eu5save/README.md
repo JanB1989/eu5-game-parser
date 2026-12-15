@@ -124,7 +124,10 @@ game patch from a few saves spread over the timeline.
   console script that sets `pp_*` location variables before a save thus lands in a table (measuring kits:
   constructor `tools/markets/pp_mk.txt`, `tools/migration/`). A flag variable (`set_variable = name`, `data.type =
   boolean`, identity 1) reads 1.0 (until 2026-12-04: 0.00001); a variable without `identity` (value 0) is not listed.
-  The same holds for `country_variables`. The dataset keeps the Great Sites rows of it as `great_site_markers`
+  The same holds for `country_variables` and `province_variables` (province_id, name, value; `provinces.database.*
+  .variables`). `province_food` carries one of them as a column: `pp_tav_bal_avg`, the province's food balance (food
+  made - food eaten a month) as the mod's Tavern keeps it, a running average over 36 months (null in saves before
+  2026-12-15 and where the variable is unset or 0). The dataset keeps the Great Sites rows of it as `great_site_markers`
   (`pp_site_*`, `pp_hs_*`, `pp_surveyed_*`; `engine.DATASET_TABLE_FILTERS`), not the whole table.
 - `expeditions` (expedition_id, country_id, expedition_type, start, end_date, failed, location_id, leader, running,
   status, path_length, path_index, waypoints, finds, areas, purse): one row per completed expedition
