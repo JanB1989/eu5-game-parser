@@ -318,6 +318,8 @@ def test_write_savegame_parquet_writes_all_tables(tmp_path: Path) -> None:
         "wars",
         "game_rules",
         "estate_copay_counters",
+        "slider_demand_countries",
+        "slider_demand_markets",
     }
     assert {path.stem for path in output.glob("*.parquet")} == expected
     core_expected = expected - {
@@ -354,6 +356,8 @@ def test_write_savegame_parquet_writes_all_tables(tmp_path: Path) -> None:
         "wars",
         "game_rules",
         "estate_copay_counters",
+        "slider_demand_countries",
+        "slider_demand_markets",
     }
     for name in core_expected:
         assert pl.read_parquet(output / f"{name}.parquet").height >= 1
@@ -654,3 +658,20 @@ def test_engine_extra_tables_keep_only_the_copay_counters(tmp_path: Path) -> Non
     tables = engine_extra_tables(tmp_path)
     assert tables["estate_copay_counters"]["name"].to_list() == names[:2]
     assert "country_variables" not in tables
+
+
+def test_engine_extra_tables_keep_the_slider_demand_of_countries_and_markets(tmp_path: Path) -> None:
+    from eu5gameparser.savegame.engine import engine_extra_tables
+
+    country = ["pp_sd_court_bill", "pp_sd_court_goods", "pp_cp_paid_nobles"]
+    pl.DataFrame({"country_id": [1, 1, 1], "name": country, "value": [3.4, 1.7, 120.0]}).write_parquet(
+        tmp_path / "country_variables.parquet"
+    )
+    market = ["pp_sd_court_europe", "pp_sd_any", "pp_site_gems"]
+    pl.DataFrame({"location_id": [5, 5, 6], "name": market, "value": [0.22, 1.0, 3.0]}).write_parquet(
+        tmp_path / "location_variables.parquet"
+    )
+    tables = engine_extra_tables(tmp_path)
+    assert tables["slider_demand_countries"]["name"].to_list() == country[:2]
+    assert tables["slider_demand_markets"]["name"].to_list() == market[:2]
+    assert tables["great_site_markers"]["name"].to_list() == market[2:]

@@ -80,21 +80,30 @@ DATASET_ENGINE_TABLES = (
     "wars",
     "game_rules",
     "estate_copay_counters",
+    "slider_demand_countries",
+    "slider_demand_markets",
 )
 # A dataset table whose engine file has another name: `estates` stays the empty extended table of older snapshots.
 # `great_site_markers` is the Great Sites part of `location_variables` (the whole table is ~0.4 M rows a save).
 # `estate_copay_counters` is the estate co-payment part of `country_variables`: what each estate has paid towards the
 # crown's buildings so far and on how many orders (`pp_cp_paid_<estate>`, `pp_cp_orders_<estate>`).
+# `slider_demand_countries` and `slider_demand_markets` are the slider demand parts (`pp_sd_*`) of `country_variables`
+# (per country the month's court, diplomatic and cultural bill, its goods share, the goods gold and the court variant)
+# and of `location_variables` (on a market's centre location: the goods gold per demand basket the market got).
 DATASET_TABLE_FILES = {
     "estate_ledger": "estates",
     "great_site_markers": "location_variables",
     "estate_copay_counters": "country_variables",
+    "slider_demand_countries": "country_variables",
+    "slider_demand_markets": "location_variables",
 }
 # Rows a dataset table keeps of its engine file: known and hidden site markers and the surveyed flags; the
 # co-payment counters.
 DATASET_TABLE_FILTERS = {
     "great_site_markers": pl.col("name").str.contains(r"^pp_(site_|hs_|surveyed_)"),
     "estate_copay_counters": pl.col("name").str.starts_with("pp_cp_"),
+    "slider_demand_countries": pl.col("name").str.starts_with("pp_sd_"),
+    "slider_demand_markets": pl.col("name").str.starts_with("pp_sd_"),
 }
 MAX_SAVES_PER_CALL = 40  # keeps the Windows command line well below its 32k character limit
 # Saves the engine parses at once, at most; the memory budget below may run fewer. Past ~8 the gain
