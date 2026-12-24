@@ -286,7 +286,9 @@ def _installed_windows_binary(saves: list[Path]) -> Path:
     if not WINDOWS_BINARY.is_file():
         raise EngineError(f"Windows engine not built: {WINDOWS_BINARY} (see eu5save/README.md)")
     target = _windows_tools_dir(saves) / "eu5save.exe"
-    if not target.is_file() or target.stat().st_mtime < WINDOWS_BINARY.stat().st_mtime:
+    # The Windows drive keeps whole seconds only: without the int() the copy always looks older, every call copies, and
+    # parallel readers fail with "Permission denied" while another one runs the file.
+    if not target.is_file() or int(target.stat().st_mtime) < int(WINDOWS_BINARY.stat().st_mtime):
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(WINDOWS_BINARY, target)
     return target
