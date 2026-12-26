@@ -320,6 +320,7 @@ def test_write_savegame_parquet_writes_all_tables(tmp_path: Path) -> None:
         "estate_copay_counters",
         "slider_demand_countries",
         "slider_demand_markets",
+        "building_method_inputs",
     }
     assert {path.stem for path in output.glob("*.parquet")} == expected
     core_expected = expected - {
@@ -358,6 +359,7 @@ def test_write_savegame_parquet_writes_all_tables(tmp_path: Path) -> None:
         "estate_copay_counters",
         "slider_demand_countries",
         "slider_demand_markets",
+        "building_method_inputs",
     }
     for name in core_expected:
         assert pl.read_parquet(output / f"{name}.parquet").height >= 1
@@ -658,6 +660,15 @@ def test_engine_extra_tables_keep_only_the_copay_counters(tmp_path: Path) -> Non
     tables = engine_extra_tables(tmp_path)
     assert tables["estate_copay_counters"]["name"].to_list() == names[:2]
     assert "country_variables" not in tables
+
+
+def test_engine_extra_tables_keep_only_the_methods_short_of_inputs(tmp_path: Path) -> None:
+    from eu5gameparser.savegame.engine import engine_extra_tables
+
+    pl.DataFrame({"building_id": [1, 1, 2], "method": ["weave", "dye", "weave"], "input": [None, 0.4, 0.0]}).write_parquet(
+        tmp_path / "building_method_inputs.parquet"
+    )
+    assert engine_extra_tables(tmp_path)["building_method_inputs"]["input"].to_list() == [0.4, 0.0]
 
 
 def test_engine_extra_tables_keep_the_slider_demand_of_countries_and_markets(tmp_path: Path) -> None:

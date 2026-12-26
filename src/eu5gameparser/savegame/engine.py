@@ -82,6 +82,7 @@ DATASET_ENGINE_TABLES = (
     "estate_copay_counters",
     "slider_demand_countries",
     "slider_demand_markets",
+    "building_method_inputs",
 )
 # A dataset table whose engine file has another name: `estates` stays the empty extended table of older snapshots.
 # `great_site_markers` is the Great Sites part of `location_variables` (the whole table is ~0.4 M rows a save).
@@ -90,6 +91,8 @@ DATASET_ENGINE_TABLES = (
 # `slider_demand_countries` and `slider_demand_markets` are the slider demand parts (`pp_sd_*`) of `country_variables`
 # (per country the month's court, diplomatic and cultural bill, its goods share, the goods gold and the court variant)
 # and of `location_variables` (on a market's centre location: the goods gold per demand basket the market got).
+# `building_method_inputs` keeps the methods short of inputs (`input` = the share of their inputs they get, below 1): the
+# save writes the field only for them, every other method has all its inputs.
 DATASET_TABLE_FILES = {
     "estate_ledger": "estates",
     "great_site_markers": "location_variables",
@@ -104,6 +107,7 @@ DATASET_TABLE_FILTERS = {
     "estate_copay_counters": pl.col("name").str.starts_with("pp_cp_"),
     "slider_demand_countries": pl.col("name").str.starts_with("pp_sd_"),
     "slider_demand_markets": pl.col("name").str.starts_with("pp_sd_"),
+    "building_method_inputs": pl.col("input").is_not_null(),
 }
 MAX_SAVES_PER_CALL = 40  # keeps the Windows command line well below its 32k character limit
 # Saves the engine parses at once, at most; the memory budget below may run fewer. Past ~8 the gain
