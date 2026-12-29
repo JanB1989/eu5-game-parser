@@ -311,8 +311,8 @@ def _scalar_float(value: Value | None, default: float | None = None) -> float | 
 
 
 def _food_value(entry: MergedEntry) -> float | None:
-    # INJECT/TRY_INJECT replace `food`, they do not add to it: eu5.exe reads the last value (verified 2026-09-28,
-    # decompiled RGO food 0x400f540 and in-game food production of food-crop RGOs).
+    # INJECT/TRY_INJECT replace `food`, they do not add to it: the game reads the last value (verified 2026-09-28
+    # on the in-game food production of food-crop RGOs).
     values = entry.value.values("food")
     if not values:
         return None

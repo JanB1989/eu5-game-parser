@@ -2897,7 +2897,7 @@ fn days_to_date(days: i64) -> String {
 
 /// Truce end after the peace of `last_war` with war score share `war_score` (0..100): the game's truce lasts
 /// 12 x (TRUCE_YEARS + SCALED_TRUCE_YEARS x n / 100) months = 5 years at a white peace, 15 years at 100 %
-/// (engine decompile, private peaceai/notes_warscore.md section 7; vanilla defines 5 and 10). Whole months are
+/// (vanilla defines 5 and 10). Whole months are
 /// added on the calendar, the fraction as 30-day months.
 fn truce_end(last_war: &str, war_score: i64) -> Option<String> {
     let (y, m, d) = parse_save_date(last_war)?;
